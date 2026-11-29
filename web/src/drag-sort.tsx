@@ -5,12 +5,22 @@ import { createPortal } from "react-dom";
 type Axis = "vertical" | "horizontal";
 type Point = { x: number; y: number };
 type Target = { slot: number; index: number; side: "before" | "after" };
+type VisibleTarget = Target & { line?: { left: number; top: number; width: number } };
 type Drag = { id: string; pointerId: number; start: Point; list: HTMLElement };
 
-function getSlot(list: HTMLElement, point: Point, axis: Axis) {
+function getTarget(list: HTMLElement, point: Point, axis: Axis): VisibleTarget | null {
   const bounds = list.getBoundingClientRect();
   if (point.x < bounds.left || point.x > bounds.right || point.y < bounds.top || point.y > bounds.bottom) return null;
-  return insertionTarget(Array.from(list.children, item => item.getBoundingClientRect()), point, axis);
+  const rows = Array.from(list.children, item => item.getBoundingClientRect());
+  const target = insertionTarget(rows, point, axis);
+  if (!target || axis === "horizontal") return target;
+  const row = rows[target.index];
+  const edge = target.side === "before" ? row.top : row.bottom;
+  return { ...target, line: {
+    left: row.left,
+    top: Math.max(bounds.top + 3, 3, Math.min(edge, bounds.bottom - 5, window.innerHeight - 5)),
+    width: row.width,
+  } };
 }
 
 export function insertionTarget(rows: DOMRect[], point: Point, axis: Axis): Target | null {
@@ -35,7 +45,7 @@ export function insertionTarget(rows: DOMRect[], point: Point, axis: Axis): Targ
 
 export function useDragSort(items: string[], disabled: boolean, onMove: (from: number, to: number) => void, axis: Axis) {
   const active = useRef<Drag | null>(null);
-  const [preview, setPreview] = useState<(Point & { id: string; label: string; target: Target | null }) | null>(null);
+  const [preview, setPreview] = useState<(Point & { id: string; label: string; target: VisibleTarget | null }) | null>(null);
   const clear = () => {
     active.current = null;
     setPreview(null);
@@ -46,7 +56,7 @@ export function useDragSort(items: string[], disabled: boolean, onMove: (from: n
     const updateSlot = () => {
       const drag = active.current;
       if (!drag) return;
-      setPreview(current => current && { ...current, target: getSlot(drag.list, current, axis) });
+      setPreview(current => current && { ...current, target: getTarget(drag.list, current, axis) });
     };
     window.addEventListener("scroll", updateSlot, true);
     window.addEventListener("resize", updateSlot);
@@ -62,13 +72,14 @@ export function useDragSort(items: string[], disabled: boolean, onMove: (from: n
   return {
     marker: (index: number) => ({
       "data-sort-source": !disabled && index === from ? "" : undefined,
-      "data-sort-insert": showMarker && target?.index === index ? target.side : undefined,
+      "data-sort-insert": axis === "horizontal" && showMarker && target?.index === index ? target.side : undefined,
     }),
     preview: !disabled && preview && from >= 0 ? createPortal(
+      <>{showMarker && target?.line && <div className="sort-drop-line" aria-hidden="true" style={target.line} />}
       <div className="sort-drag-preview" aria-hidden="true" style={{
         left: Math.max(8, Math.min(preview.x + 16, window.innerWidth - 236)),
         top: Math.max(8, Math.min(preview.y + 18, window.innerHeight - 48)),
-      }}><GripVertical size={16} /><span>{preview.label}</span></div>, document.body) : null,
+      }}><GripVertical size={16} /><span>{preview.label}</span></div></>, document.body) : null,
     handle: (index: number, label: string) => ({
       onPointerDown(event: PointerEvent<HTMLButtonElement>) {
         if (disabled || event.button !== 0 || !event.isPrimary) return;
@@ -92,12 +103,12 @@ export function useDragSort(items: string[], disabled: boolean, onMove: (from: n
             if (y > bounds.bottom - 28) list.scrollTop += 14;
           }
         }
-        setPreview({ x, y, id: drag.id, label, target: getSlot(drag.list, { x, y }, axis) });
+        setPreview({ x, y, id: drag.id, label, target: getTarget(drag.list, { x, y }, axis) });
       },
       onPointerUp(event: PointerEvent<HTMLButtonElement>) {
         const drag = active.current;
         if (!drag || drag.pointerId !== event.pointerId) return;
-        const inside = getSlot(drag.list, { x: event.clientX, y: event.clientY }, axis) !== null;
+        const inside = getTarget(drag.list, { x: event.clientX, y: event.clientY }, axis) !== null;
         const destination = preview?.target?.slot;
         clear();
         const start = items.indexOf(drag.id);

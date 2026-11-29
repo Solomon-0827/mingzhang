@@ -2645,7 +2645,7 @@ footer > .desktop-downloads { margin-left: auto; }
 .favorite-button-order button:active { cursor:grabbing; }
 .sort-list > li, .favorite-button-order > button { position: relative; }
 .sort-list > [data-sort-source], .favorite-button-order > [data-sort-source] { opacity: .55; }
-[data-sort-insert]::after {
+.favorite-button-order > [data-sort-insert]::after, .sort-drop-line {
   content: "";
   position: absolute;
   z-index: 2;
@@ -2654,9 +2654,7 @@ footer > .desktop-downloads { margin-left: auto; }
   background: #365f96;
   box-shadow: 0 0 0 1px #fffdf7;
 }
-.sort-list > [data-sort-insert]::after { left: 0; right: 0; height: 3px; }
-.sort-list > [data-sort-insert="before"]::after { top: -4px; }
-.sort-list > [data-sort-insert="after"]::after { bottom: -4px; }
+.sort-drop-line { position: fixed; z-index: 9999; height: 3px; }
 .favorite-button-order > [data-sort-insert]::after { top: 0; bottom: 0; width: 3px; }
 .favorite-button-order > [data-sort-insert="before"]::after { left: -6px; }
 .favorite-button-order > [data-sort-insert="after"]::after { right: -6px; }
