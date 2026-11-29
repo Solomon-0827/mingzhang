@@ -2200,7 +2200,7 @@ footer {
   font-size: 12px;
 }
 .book-bulk-bar .text-button { display: inline-flex; align-items: center; gap: 6px; }
-.book-bulk-bar .primary { margin-left: auto; padding: 7px 12px; }
+.book-bulk-bar .primary { padding: 7px 12px; }
 .book-select-column { width: 42px; text-align: center; }
 .book-select-column input { width: 16px; height: 16px; accent-color: #4d7668; cursor: pointer; }
 .book-entries tr.selected > td { background: #f2f7f2; }
