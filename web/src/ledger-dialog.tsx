@@ -1,6 +1,6 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { X } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 export function LedgerDialog({ title, description, className, busy, onClose, children }: {
   title: string;
@@ -10,11 +10,15 @@ export function LedgerDialog({ title, description, className, busy, onClose, chi
   onClose: () => void;
   children: ReactNode;
 }) {
+  // Capture the opener before a child form can move focus to an autofocus input.
+  const [opener] = useState(() => typeof document !== "undefined" && document.activeElement instanceof HTMLElement
+    ? document.activeElement
+    : null);
   return <Dialog.Root open onOpenChange={open => { if (!open && !busy) onClose(); }}>
     <Dialog.Portal>
       <Dialog.Backdrop className="ledger-dialog-backdrop" />
       <Dialog.Viewport className="ledger-dialog-viewport">
-        <Dialog.Popup className="ledger-dialog-popup">
+        <Dialog.Popup className="ledger-dialog-popup" finalFocus={() => opener?.isConnected ? opener : true}>
           <div className={`modal ${className ?? ""}`}>
             <div className="modal-head">
               <div>

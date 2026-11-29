@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import { Cascader, ConfigProvider, DatePicker, Select } from "antd";
 import { categoryGroups, categoryLeaf } from "./category-groups";
 import { money } from "./types";
@@ -87,6 +87,8 @@ export function StyledDate({
   onChange,
   type,
   max,
+  open,
+  onOpenChange,
   ...props
 }: {
   value: string;
@@ -100,6 +102,16 @@ export function StyledDate({
   size?: "small" | "middle" | "large";
   "aria-label"?: string;
 }) {
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const changeCalendarOpen = (next: boolean) => {
+    setCalendarOpen(next);
+    onOpenChange?.(next);
+  };
+  const keepDialogOpen = (event: React.KeyboardEvent) => {
+    if (event.key === "Escape" && (open ?? calendarOpen)) {
+      event.stopPropagation();
+    }
+  };
   return (
     <DatePicker
       {...props}
@@ -109,6 +121,9 @@ export function StyledDate({
       format={type === "month" ? "YYYY年MM月" : "YYYY年MM月DD日"}
       allowClear={false}
       inputReadOnly
+      open={open}
+      onOpenChange={changeCalendarOpen}
+      onKeyDown={keepDialogOpen}
       panelRender={(panel) => (
         <div onClick={(event) => event.stopPropagation()}>{panel}</div>
       )}
@@ -210,9 +225,7 @@ export function AccountSelect({ accounts, groups, value, onChange, disabled, req
     expandTrigger="hover"
     showSearch={{
       filter: (query, path) => {
-        const group = availableGroups.find(item => `group:${item.group.id}` === path[0]?.value);
-        const account = group?.accounts.find(item => item.id === path.at(-1)?.value);
-        return `${group?.group.name ?? ""} ${account?.name ?? ""}`.toLowerCase().includes(query.trim().toLowerCase());
+        return path.map(option => option.searchText).join(" ").toLowerCase().includes(query.trim().toLowerCase());
       },
       render: (_, path) => <>{path[0]?.label} / {path.at(-1)?.label}</>,
     }}
@@ -221,8 +234,10 @@ export function AccountSelect({ accounts, groups, value, onChange, disabled, req
     options={availableGroups.map(({ group, accounts: children }) => ({
       value: `group:${group.id}`,
       label: group.name,
+      searchText: group.name,
       children: children.map(account => ({
         value: account.id,
+        searchText: account.name,
         label: <span className="account-cascade-option"><span>{account.name}</span><small>¥{money(account.balance_cents)}</small></span>,
       })),
     }))}
