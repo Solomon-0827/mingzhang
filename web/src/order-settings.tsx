@@ -5,36 +5,30 @@ import { useState, useRef, useEffect, type ReactNode } from "react";
 import { Account, CategoryChange, DisplayOrder, State, ordered, orderedAccountOptions, accountLabels, money } from "./types";
 import { StyledSelect } from "./controls";
 import { categoryGroups, categoryLeaf } from "./category-groups";
-import { useDragSort } from "./drag-sort";
+import { FavoriteContent, SettingsSort, SortableFavorite, SortableRow } from "./settings-sort";
 
 function SortList({ items, scope, disabled, onMove, render, label = id => id }: {
   items: string[]; scope: string; disabled: boolean;
   onMove: (from: number, to: number) => void; render: (id: string) => ReactNode;
   label?: (id: string) => string;
 }) {
-  const sort = useDragSort(items, disabled, onMove, "vertical");
-  return <ul className="sort-list" aria-label={scope === "account-groups" ? "账户类型排序" : scope === "accounts" ? "账户排序" : scope === "parents" ? "一级分类排序" : "二级分类排序"}>
-    {items.map((id, index) => <li key={id} {...sort.marker(index)}>
-      <button type="button" className="drag-handle" disabled={disabled}
-        aria-label={`拖动排序：${label(id)}`} title="拖动排序；也可按 Alt + 上下方向键"
-        {...sort.handle(index, label(id))}><GripVertical size={18} /></button>
-      {render(id)}
-    </li>)}
-    {sort.preview}
-  </ul>;
+  const name = scope === "account-groups" ? "账户类型排序" : scope === "accounts" ? "账户排序" : scope === "parents" ? "一级分类排序" : "二级分类排序";
+  return <SettingsSort items={items} disabled={disabled} onMove={onMove} label={label} layout="list"
+    preview={id => <div className="sort-row sort-preview" inert><span className="drag-handle"><GripVertical size={18} /></span>{render(id)}</div>}>
+    {containerRef => <ul ref={containerRef} className="sort-list" aria-label={name}>
+      {items.map(id => <SortableRow key={id} id={id} label={label(id)} disabled={disabled}>{render(id)}</SortableRow>)}
+    </ul>}
+  </SettingsSort>;
 }
 function FavoriteButtons({ items, disabled, onMove }: {
   items: string[]; disabled: boolean; onMove: (from: number, to: number) => void;
 }) {
-  const sort = useDragSort(items, disabled, onMove, "horizontal");
-  return <div className="favorite-button-order" role="group" aria-label="收藏按钮排序">
-    {items.map((path, index) => <button key={path} type="button" disabled={disabled}
-      {...sort.marker(index)} {...sort.handle(index, categoryLeaf(path))}
-      aria-label={`调整收藏位置：${path}`} title={`${path} · 拖动排序`}>
-      <span className="favorite-position">{index + 1}</span><Star size={14}/>{categoryLeaf(path)}
-    </button>)}
-    {sort.preview}
-  </div>;
+  return <SettingsSort items={items} disabled={disabled} onMove={onMove} label={categoryLeaf} layout="grid"
+    preview={id => <div className="favorite-sort-button sort-preview" inert><FavoriteContent index={items.indexOf(id)} label={categoryLeaf(id)} /></div>}>
+    {containerRef => <div ref={containerRef} className="favorite-button-order" role="group" aria-label="收藏按钮排序">
+      {items.map((id, index) => <SortableFavorite key={id} id={id} index={index} label={categoryLeaf(id)} disabled={disabled} />)}
+    </div>}
+  </SettingsSort>;
 }
 const move = (items: string[], from: number, to: number) => {
   const result = [...items]; const [item] = result.splice(from, 1); result.splice(to, 0, item); return result;
@@ -133,7 +127,7 @@ export function OrderSettings({ state, defaults, initialSection = "categories", 
       <div className="favorite-board">
         <div className="favorite-board-heading"><strong><Star size={16}/> 记一笔 · 收藏分类</strong><span>{favorites.length} / 9</span></div>
         <FavoriteButtons items={favorites} disabled={busy || !!change} onMove={(from,to) => {void saveOrder({favorites:move(favorites,from,to)});}} />
-        <p>{favorites.length ? "直接拖动按钮排列顺序；也可聚焦按钮后按 Alt + 方向键。" : "点亮下方分类旁的 ☆，收藏的分类就会显示在这里。"}</p>
+        <p>{favorites.length ? "拖动按钮排序。键盘可用空格键拿起、方向键移动，再按空格键放下。" : "点亮下方分类旁的 ☆，收藏的分类就会显示在这里。"}</p>
       </div>
       <div className="category-manager">
       <section className="parent-column"><div className="settings-column-heading"><span>一级分类 <small>{groups.length}</small></span><button className="category-tool add" title="新增一级分类" aria-label="新增一级分类" disabled={busy} onClick={()=>start("add","parent","")}><Plus size={19} strokeWidth={1.6}/></button></div>
@@ -178,7 +172,7 @@ export function OrderSettings({ state, defaults, initialSection = "categories", 
           }}/>
       </section>
       <section className="child-column"><div className="settings-column-heading"><span>具体账户</span><button className="category-tool add" aria-label="新增账户" title="新增账户" disabled={busy || !accountGroup} onClick={addAccount}><Plus size={19}/></button></div>
-        <SortList scope="accounts" items={groupAccounts} label={id => state.accounts.find(account => account.id === id)?.name ?? id} disabled={busy} onMove={(from,to)=>{const next=move(groupAccounts,from,to);let index=0;void saveOrder({accounts:accounts.map(id=>groupAccounts.includes(id)?next[index++]:id)});}} render={id=>{const account=state.accounts.find(a=>a.id===id)!;return <>
+        <SortList key={accountGroup?.id} scope="accounts" items={groupAccounts} label={id => state.accounts.find(account => account.id === id)?.name ?? id} disabled={busy} onMove={(from,to)=>{const next=move(groupAccounts,from,to);let index=0;void saveOrder({accounts:accounts.map(id=>groupAccounts.includes(id)?next[index++]:id)});}} render={id=>{const account=state.accounts.find(a=>a.id===id)!;return <>
           <div className="account-setting-name"><strong>{account.name}</strong><small>¥ {money(account.balance_cents)}</small></div>
           <button className="category-tool" title="编辑账户" aria-label={`编辑账户：${account.name}`} disabled={busy} onClick={()=>onEditAccount(account)}><PencilLine size={16}/></button>
           <button className="category-tool delete" title="删除账户" aria-label={`删除账户：${account.name}`} disabled={busy} onClick={()=>void accountAction(()=>onDeleteAccount(account))}><Trash2 size={16}/></button>
