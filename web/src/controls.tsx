@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import { Cascader, ConfigProvider, DatePicker, Select } from "antd";
 import { categoryGroups, categoryLeaf } from "./category-groups";
 import { money } from "./types";
@@ -8,6 +8,11 @@ import dayjs from "dayjs";
 import "dayjs/locale/zh-cn";
 
 dayjs.locale("zh-cn");
+
+// Portalled menus must stay within the dialog's focus scope and outside its scrollable body.
+function ledgerPopupContainer(trigger: HTMLElement) {
+  return trigger.closest<HTMLElement>(".ledger-dialog-popup") ?? document.body;
+}
 
 export function ControlTheme({ children }: { children: React.ReactNode }) {
   return (
@@ -82,6 +87,8 @@ export function StyledDate({
   onChange,
   type,
   max,
+  open,
+  onOpenChange,
   ...props
 }: {
   value: string;
@@ -95,6 +102,16 @@ export function StyledDate({
   size?: "small" | "middle" | "large";
   "aria-label"?: string;
 }) {
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const changeCalendarOpen = (next: boolean) => {
+    setCalendarOpen(next);
+    onOpenChange?.(next);
+  };
+  const keepDialogOpen = (event: React.KeyboardEvent) => {
+    if (event.key === "Escape" && (open ?? calendarOpen)) {
+      event.stopPropagation();
+    }
+  };
   return (
     <DatePicker
       {...props}
@@ -104,6 +121,9 @@ export function StyledDate({
       format={type === "month" ? "YYYY年MM月" : "YYYY年MM月DD日"}
       allowClear={false}
       inputReadOnly
+      open={open}
+      onOpenChange={changeCalendarOpen}
+      onKeyDown={keepDialogOpen}
       panelRender={(panel) => (
         <div onClick={(event) => event.stopPropagation()}>{panel}</div>
       )}
@@ -118,7 +138,7 @@ export function StyledDate({
       }}
       // Keep calendar clicks outside the surrounding label: otherwise native
       // label activation can focus the input and reopen the calendar.
-      getPopupContainer={() => document.body}
+      getPopupContainer={ledgerPopupContainer}
       styles={{ popup: { root: { zIndex: 1400 } } }}
     />
   );
@@ -142,6 +162,7 @@ export function CategorySelect({ options, value, onChange, disabled, "aria-label
     disabled={disabled}
     allowClear={false}
     expandTrigger="hover"
+    showSearch
     placement="bottomLeft"
     options={groups.map(group => group.items.length === 1 && !group.items[0].includes("/")
       ? { value: group.items[0], label: group.items[0] }
@@ -155,7 +176,7 @@ export function CategorySelect({ options, value, onChange, disabled, "aria-label
       const item = next.at(-1);
       if (typeof item === "string") onChange({ target: { value: item } });
     }}
-    getPopupContainer={() => document.body}
+    getPopupContainer={ledgerPopupContainer}
     styles={{ popup: { root: { zIndex: 1400 } } }}
   />;
 }
@@ -202,13 +223,21 @@ export function AccountSelect({ accounts, groups, value, onChange, disabled, req
     disabled={disabled}
     allowClear={false}
     expandTrigger="hover"
+    showSearch={{
+      filter: (query, path) => {
+        return path.map(option => option.searchText).join(" ").toLowerCase().includes(query.trim().toLowerCase());
+      },
+      render: (_, path) => <>{path[0]?.label} / {path.at(-1)?.label}</>,
+    }}
     placement="bottomLeft"
     placeholder={placeholder}
     options={availableGroups.map(({ group, accounts: children }) => ({
       value: `group:${group.id}`,
       label: group.name,
+      searchText: group.name,
       children: children.map(account => ({
         value: account.id,
+        searchText: account.name,
         label: <span className="account-cascade-option"><span>{account.name}</span><small>¥{money(account.balance_cents)}</small></span>,
       })),
     }))}
@@ -220,7 +249,7 @@ export function AccountSelect({ accounts, groups, value, onChange, disabled, req
       const account = next.at(-1);
       if (typeof account === "string") onChange({ target: { value: account } });
     }}
-    getPopupContainer={() => document.body}
+    getPopupContainer={ledgerPopupContainer}
     styles={{ popup: { root: { zIndex: 1400 } } }}
   />;
 }
