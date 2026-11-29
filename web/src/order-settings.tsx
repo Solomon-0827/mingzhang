@@ -5,59 +5,35 @@ import { useState, useRef, useEffect, type ReactNode } from "react";
 import { Account, CategoryChange, DisplayOrder, State, ordered, orderedAccountOptions, accountLabels, money } from "./types";
 import { StyledSelect } from "./controls";
 import { categoryGroups, categoryLeaf } from "./category-groups";
+import { useDragSort } from "./drag-sort";
 
-function SortList({ items, scope, disabled, onMove, render }: {
+function SortList({ items, scope, disabled, onMove, render, label = id => id }: {
   items: string[]; scope: string; disabled: boolean;
   onMove: (from: number, to: number) => void; render: (id: string) => ReactNode;
+  label?: (id: string) => string;
 }) {
-  const [dragging, setDragging] = useState<number | null>(null);
-  const [over, setOver] = useState<number | null>(null);
-  const pointer = useRef<{ from: number; to: number; y: number } | null>(null);
-  return <ul className="sort-list" aria-label={scope === "favorites" ? "常用分类排序" : scope === "account-groups" ? "账户类型排序" : scope === "accounts" ? "账户排序" : scope === "parents" ? "一级分类排序" : "二级分类排序"}>
-    {items.map((id, index) => <li key={id} className={`${dragging === index ? "is-dragging" : ""} ${over === index && dragging !== index ? "drop-target" : ""}`}>
+  const sort = useDragSort(items, disabled, onMove, "vertical");
+  return <ul className="sort-list" aria-label={scope === "account-groups" ? "账户类型排序" : scope === "accounts" ? "账户排序" : scope === "parents" ? "一级分类排序" : "二级分类排序"}>
+    {items.map((id, index) => <li key={id} {...sort.marker(index)}>
       <button type="button" className="drag-handle" disabled={disabled}
-        aria-label={`拖动排序：${id}`} title="拖动排序；也可按 Alt + 上下方向键"
-        onPointerDown={e => { if (e.button !== 0) return; e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); pointer.current = {from:index,to:index,y:e.clientY}; setDragging(index); }}
-        onPointerMove={e => {
-          if (!pointer.current) return;
-          const list = e.currentTarget.closest("ul")!; const bounds = list.getBoundingClientRect();
-          if (e.clientX < bounds.left || e.clientX > bounds.right) {pointer.current.to = pointer.current.from; setOver(null); return;}
-          if (e.clientY < bounds.top + 28) list.scrollTop -= 14;
-          if (e.clientY > bounds.bottom - 28) list.scrollTop += 14;
-          const rows = Array.from(list.children);
-          const to = rows.findIndex(row => { const box = row.getBoundingClientRect(); return e.clientY >= box.top && e.clientY <= box.bottom; });
-          if (to >= 0) {pointer.current.to = to; setOver(to);}
-        }}
-        onPointerUp={e => { const p = pointer.current; pointer.current = null; if (p && Math.abs(e.clientY-p.y)>4 && p.from !== p.to) onMove(p.from,p.to); setDragging(null);setOver(null); }}
-        onPointerCancel={() => {pointer.current=null;setDragging(null);setOver(null);}}
-        onLostPointerCapture={() => {pointer.current=null;setDragging(null);setOver(null);}}
-        onKeyDown={e => { if (e.altKey && ["ArrowUp", "ArrowDown"].includes(e.key)) { e.preventDefault(); const to = index + (e.key === "ArrowUp" ? -1 : 1); if (to >= 0 && to < items.length) onMove(index, to); } }}><GripVertical size={18} /></button>
+        aria-label={`拖动排序：${label(id)}`} title="拖动排序；也可按 Alt + 上下方向键"
+        {...sort.handle(index, label(id))}><GripVertical size={18} /></button>
       {render(id)}
     </li>)}
+    {sort.preview}
   </ul>;
 }
 function FavoriteButtons({ items, disabled, onMove }: {
   items: string[]; disabled: boolean; onMove: (from: number, to: number) => void;
 }) {
-  const pointer = useRef<{from:number; to:number; x:number; y:number} | null>(null);
-  const [dragging, setDragging] = useState<number | null>(null);
-  const [over, setOver] = useState<number | null>(null);
-  const clear = () => {pointer.current=null;setDragging(null);setOver(null);};
+  const sort = useDragSort(items, disabled, onMove, "horizontal");
   return <div className="favorite-button-order" role="group" aria-label="收藏按钮排序">
-    {items.map((path,index) => <button key={path} type="button" disabled={disabled}
-      className={`${dragging === index ? "is-dragging" : ""} ${over === index && dragging !== index ? "drop-target" : ""}`}
-      aria-label={`调整收藏位置：${path}`} title={`${path} · 拖动排序`}
-      onPointerDown={e => {if(e.button !== 0 || disabled)return;e.preventDefault();e.currentTarget.focus();e.currentTarget.setPointerCapture(e.pointerId);pointer.current={from:index,to:index,x:e.clientX,y:e.clientY};setDragging(index);}}
-      onPointerMove={e => {const p=pointer.current;if(!p)return;
-        const buttons=Array.from(e.currentTarget.parentElement!.children);
-        const to=buttons.findIndex(button=>{const box=button.getBoundingClientRect();return e.clientX>=box.left && e.clientX<=box.right && e.clientY>=box.top && e.clientY<=box.bottom;});
-        p.to=to>=0?to:p.from;setOver(to>=0?to:null);
-      }}
-      onPointerUp={e => {const p=pointer.current;if(p && Math.hypot(e.clientX-p.x,e.clientY-p.y)>4 && p.from!==p.to && !disabled)onMove(p.from,p.to);clear();}}
-      onPointerCancel={clear} onLostPointerCapture={clear}
-      onKeyDown={e=>{if(e.key==="Escape"){clear();return;}if(e.altKey && ["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key)){e.preventDefault();const to=index+(["ArrowLeft","ArrowUp"].includes(e.key)?-1:1);if(to>=0 && to<items.length)onMove(index,to);}}}>
-      <span className="favorite-position">{index+1}</span><Star size={14}/>{path.includes("/")?categoryLeaf(path):path}
+    {items.map((path, index) => <button key={path} type="button" disabled={disabled}
+      {...sort.marker(index)} {...sort.handle(index, categoryLeaf(path))}
+      aria-label={`调整收藏位置：${path}`} title={`${path} · 拖动排序`}>
+      <span className="favorite-position">{index + 1}</span><Star size={14}/>{categoryLeaf(path)}
     </button>)}
+    {sort.preview}
   </div>;
 }
 const move = (items: string[], from: number, to: number) => {
@@ -170,7 +146,7 @@ export function OrderSettings({ state, defaults, initialSection = "categories", 
       </section>
       <section className="child-column"><div className="settings-column-heading"><span>二级分类</span><button className="category-tool add" title="新增二级分类" aria-label="新增二级分类" disabled={busy || !group} onClick={()=>start("add","child",group.name)}><Plus size={19} strokeWidth={1.6}/></button></div>
         {change?.action === "add" && change.level === "child" && <div className="category-new-row">{inlineEditor()}</div>}
-        {group && <SortList key={group.name} scope="children" items={group.items} disabled={busy || !!change} onMove={(from,to) => {
+        {group && <SortList key={group.name} scope="children" items={group.items} label={categoryLeaf} disabled={busy || !!change} onMove={(from,to) => {
           void saveOrder({categories:groups.flatMap(g => g.name === group.name ? move(g.items,from,to) : g.items)});
         }} render={id => change?.level === "child" && change.path === id && change.action !== "add" ? inlineEditor() : <div className="child-label"><span className="tree-branch">└</span><strong>{categoryLeaf(id)}</strong><button type="button" className={`category-tool favorite-star ${favorites.includes(id) ? "is-favorite" : ""}`}
           aria-label={`${favorites.includes(id) ? "取消收藏" : "收藏分类"}：${id}`} aria-pressed={favorites.includes(id)}
@@ -187,7 +163,7 @@ export function OrderSettings({ state, defaults, initialSection = "categories", 
           <StyledSelect aria-label="账户性质" value={groupKind} disabled={busy} onChange={e=>setGroupKind(e.target.value)}>{Object.entries(accountLabels).map(([k,v])=><option key={k} value={k}>{v}{["credit","liability"].includes(k)?"（负债）":k==="receivable"?"（应收）":"（资产）"}</option>)}</StyledSelect>
           <button className="category-tool" title="添加（Enter）" aria-label="添加账户类型" disabled={busy}><Check size={17}/></button><button type="button" className="category-tool" title="取消" aria-label="取消添加账户类型" onClick={()=>setAddingGroup(false)}><X size={17}/></button>
         </form>}
-        <SortList scope="account-groups" items={accountGroups} disabled={busy || !!editingGroup || addingGroup}
+        <SortList scope="account-groups" items={accountGroups} label={id => state.account_groups.find(group => group.id === id)?.name ?? id} disabled={busy || !!editingGroup || addingGroup}
           onMove={(from,to)=>void saveOrder({account_groups:move(accountGroups,from,to)})}
           render={id=>{const g=state.account_groups.find(g=>g.id===id);if(!g)return null;
             return editingGroup?.id===id ? <form className="category-inline-editor" onSubmit={e=>{e.preventDefault();saveGroupName();}}>
@@ -202,7 +178,7 @@ export function OrderSettings({ state, defaults, initialSection = "categories", 
           }}/>
       </section>
       <section className="child-column"><div className="settings-column-heading"><span>具体账户</span><button className="category-tool add" aria-label="新增账户" title="新增账户" disabled={busy || !accountGroup} onClick={addAccount}><Plus size={19}/></button></div>
-        <SortList scope="accounts" items={groupAccounts} disabled={busy} onMove={(from,to)=>{const next=move(groupAccounts,from,to);let index=0;void saveOrder({accounts:accounts.map(id=>groupAccounts.includes(id)?next[index++]:id)});}} render={id=>{const account=state.accounts.find(a=>a.id===id)!;return <>
+        <SortList scope="accounts" items={groupAccounts} label={id => state.accounts.find(account => account.id === id)?.name ?? id} disabled={busy} onMove={(from,to)=>{const next=move(groupAccounts,from,to);let index=0;void saveOrder({accounts:accounts.map(id=>groupAccounts.includes(id)?next[index++]:id)});}} render={id=>{const account=state.accounts.find(a=>a.id===id)!;return <>
           <div className="account-setting-name"><strong>{account.name}</strong><small>¥ {money(account.balance_cents)}</small></div>
           <button className="category-tool" title="编辑账户" aria-label={`编辑账户：${account.name}`} disabled={busy} onClick={()=>onEditAccount(account)}><PencilLine size={16}/></button>
           <button className="category-tool delete" title="删除账户" aria-label={`删除账户：${account.name}`} disabled={busy} onClick={()=>void accountAction(()=>onDeleteAccount(account))}><Trash2 size={16}/></button>
