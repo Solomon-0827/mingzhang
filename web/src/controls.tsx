@@ -9,6 +9,11 @@ import "dayjs/locale/zh-cn";
 
 dayjs.locale("zh-cn");
 
+// Portalled menus must stay within the dialog's focus scope and outside its scrollable body.
+function ledgerPopupContainer(trigger: HTMLElement) {
+  return trigger.closest<HTMLElement>(".ledger-dialog-popup") ?? document.body;
+}
+
 export function ControlTheme({ children }: { children: React.ReactNode }) {
   return (
     <ConfigProvider
@@ -118,7 +123,7 @@ export function StyledDate({
       }}
       // Keep calendar clicks outside the surrounding label: otherwise native
       // label activation can focus the input and reopen the calendar.
-      getPopupContainer={() => document.body}
+      getPopupContainer={ledgerPopupContainer}
       styles={{ popup: { root: { zIndex: 1400 } } }}
     />
   );
@@ -142,6 +147,7 @@ export function CategorySelect({ options, value, onChange, disabled, "aria-label
     disabled={disabled}
     allowClear={false}
     expandTrigger="hover"
+    showSearch
     placement="bottomLeft"
     options={groups.map(group => group.items.length === 1 && !group.items[0].includes("/")
       ? { value: group.items[0], label: group.items[0] }
@@ -155,7 +161,7 @@ export function CategorySelect({ options, value, onChange, disabled, "aria-label
       const item = next.at(-1);
       if (typeof item === "string") onChange({ target: { value: item } });
     }}
-    getPopupContainer={() => document.body}
+    getPopupContainer={ledgerPopupContainer}
     styles={{ popup: { root: { zIndex: 1400 } } }}
   />;
 }
@@ -202,6 +208,14 @@ export function AccountSelect({ accounts, groups, value, onChange, disabled, req
     disabled={disabled}
     allowClear={false}
     expandTrigger="hover"
+    showSearch={{
+      filter: (query, path) => {
+        const group = availableGroups.find(item => `group:${item.group.id}` === path[0]?.value);
+        const account = group?.accounts.find(item => item.id === path.at(-1)?.value);
+        return `${group?.group.name ?? ""} ${account?.name ?? ""}`.toLowerCase().includes(query.trim().toLowerCase());
+      },
+      render: (_, path) => <>{path[0]?.label} / {path.at(-1)?.label}</>,
+    }}
     placement="bottomLeft"
     placeholder={placeholder}
     options={availableGroups.map(({ group, accounts: children }) => ({
@@ -220,7 +234,7 @@ export function AccountSelect({ accounts, groups, value, onChange, disabled, req
       const account = next.at(-1);
       if (typeof account === "string") onChange({ target: { value: account } });
     }}
-    getPopupContainer={() => document.body}
+    getPopupContainer={ledgerPopupContainer}
     styles={{ popup: { root: { zIndex: 1400 } } }}
   />;
 }

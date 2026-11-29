@@ -946,6 +946,29 @@ footer {
   border-radius: 13px;
   box-shadow: 0 20px 100px #302f2930;
 }
+.ledger-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: #302f2960;
+  backdrop-filter: blur(3px);
+}
+.ledger-dialog-viewport {
+  position: fixed;
+  inset: 0;
+  z-index: 101;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+  pointer-events: none;
+}
+.ledger-dialog-popup {
+  position: relative;
+  max-width: 100%;
+  pointer-events: auto;
+}
+.ledger-dialog-popup > .modal { max-height: calc(100dvh - 24px); }
+.reconciliation-scroll { overflow: auto; max-height: 66vh; min-height: 0; }
 .modal-head {
   display: flex;
   align-items: center;
@@ -1913,10 +1936,6 @@ footer {
   margin: -6px 0 0;
   color: #71695c;
   font-size: 11px;
-}
-.reconciliation-days {
-  display: grid;
-  gap: 12px;
 }
 .reconciliation-day {
   overflow: hidden;

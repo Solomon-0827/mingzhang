@@ -1,5 +1,7 @@
 import { CalendarDays, CheckSquare, ChevronLeft, ChevronRight, ListChecks, ListFilter, PencilLine, Plus, Search, Trash2, Wallet, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { LedgerDialog } from "./ledger-dialog";
 import {
   Account,
   Entry,
@@ -13,7 +15,7 @@ import {
 } from "./types";
 import { EntryField } from "./entry-field";
 import { AccountSelect, CategorySelect, StyledSelect, StyledDate, CategoryMultiSelect } from "./controls";
-import { accountFlows, accountReconciliation, balanceTotal, entryMovement, periodTotals } from "./ledger-projection";
+import { accountFlows, accountReconciliation, balanceTotal, entryMovement, periodTotals, type ReconciliationDay } from "./ledger-projection";
 import { bulkCategoryOptions, entryAccountOptions, kindLabel, kindRule, validateEntries } from "./entry-kinds";
 
 function Sum({ entries }: { entries: Entry[] }) {
@@ -457,10 +459,8 @@ function BulkEntryDialog({entries,state,onClose,onSave}:{entries:Entry[];state:S
       await onSave(updates);
     } catch(reason){setError((reason as Error).message);} finally{setBusy(false);}
   };
-  return <div className="modal-backdrop" onClick={event=>{if(event.target===event.currentTarget&&!busy)onClose();}}>
-    <section className="modal bulk-entry-dialog" role="dialog" aria-modal="true" aria-label="批量修改账目" onKeyDown={event=>{if(event.key==="Escape"&&!busy)onClose();}}>
-      <div className="modal-head"><div><h2>批量修改账目</h2><small>已选择 {entries.length} 笔，只修改勾选的字段</small></div>
-        <button className="icon-button" aria-label="关闭批量修改" onClick={onClose} disabled={busy}><X size={20}/></button></div>
+  return <LedgerDialog title="批量修改账目" description={`已选择 ${entries.length} 笔，只修改勾选的字段`}
+    className="bulk-entry-dialog" busy={busy} onClose={onClose}>
       <form onSubmit={event=>{event.preventDefault();void submit();}}>
         <div className="bulk-field" role="group" aria-label="批量修改分类"><input type="checkbox" aria-label="启用分类修改" checked={fields.category} onChange={event=>setFields({...fields,category:event.target.checked})}/><span>分类</span>
           <CategorySelect aria-label="批量修改分类" options={categories} value={category} disabled={!fields.category||busy} onChange={event=>setCategory(event.target.value)}/></div>
@@ -473,7 +473,31 @@ function BulkEntryDialog({entries,state,onClose,onSave}:{entries:Entry[];state:S
         {error&&<p className="error" role="alert">{error}</p>}
         <div className="modal-footer"><small>保存后会先写入本机，再在后台同步</small><button className="primary" disabled={!enabled||busy}>{busy?"正在保存…":"应用修改"}</button></div>
       </form>
-    </section>
+  </LedgerDialog>;
+}
+
+function ReconciliationDays({ days, children }: {
+  days: ReconciliationDay[];
+  children: (day: ReconciliationDay) => ReactNode;
+}) {
+  const scroll = useRef<HTMLDivElement>(null);
+  const virtual = useVirtualizer({
+    count: days.length,
+    getScrollElement: () => scroll.current,
+    getItemKey: index => days[index].date,
+    estimateSize: index => 56 + days[index].postings.length * 52,
+    gap: 12,
+    overscan: 3,
+  });
+  if (!days.length) return <div className="empty">这个账户还没有流水，当前余额就是期初余额。</div>;
+
+  return <div className="reconciliation-scroll" ref={scroll} tabIndex={0} role="region" aria-label="逐日流水">
+    <div style={{ position: "relative", height: virtual.getTotalSize() }}>
+      {virtual.getVirtualItems().map(row => <div key={row.key} data-index={row.index} ref={virtual.measureElement}
+        style={{ position: "absolute", width: "100%", top: 0, transform: `translateY(${row.start}px)` }}>
+        {children(days[row.index])}
+      </div>)}
+    </div>
   </div>;
 }
 
@@ -492,7 +516,9 @@ export function AccountWorkspace({
   const accounts = orderedAccountOptions(state).accounts.filter((account) => account.kind === kind);
   const { inflow, outflow } = accountFlows(state.entries, accounts);
   const selectedAccount = accounts.find(account => account.id === selectedAccountId) ?? accounts[0];
-  const reconciliation = selectedAccount ? accountReconciliation(selectedAccount, state.entries) : [];
+  const reconciliation = useMemo(() => view === "reconciliation" && selectedAccount
+    ? accountReconciliation(selectedAccount, state.entries)
+    : [], [view, selectedAccount, state.entries]);
   const accountNames = new Map(state.accounts.map(account => [account.id, account.name]));
   const selectedFlows = selectedAccount ? accountFlows(state.entries, [selectedAccount]) : {inflow:0,outflow:0};
   return (
@@ -617,8 +643,8 @@ export function AccountWorkspace({
                 <div><small>当前账面余额</small><strong>¥ {money(selectedAccount.balance_cents)}</strong></div>
               </div>
               <p className="reconciliation-tip">从最近一天向前核对；第一次与{selectedAccount.name}实际余额不同的日终余额附近，通常就是遗漏或记错的流水。</p>
-              <div className="reconciliation-days">
-                {reconciliation.map(day=><section className="reconciliation-day" key={day.date}>
+              <ReconciliationDays key={selectedAccount.id} days={reconciliation}>
+                {day => <section className="reconciliation-day">
                   <header><div><strong>{day.date}</strong><small>{day.postings.length} 笔变动</small></div>
                     <div className="reconciliation-day-totals"><span>期初 ¥ {money(day.opening_cents)}</span><span className="book-in">流入 +{money(day.inflow_cents)}</span><span className="book-out">流出 −{money(day.outflow_cents)}</span><b>日终 ¥ {money(day.closing_cents)}</b></div></header>
                   <div className="reconciliation-postings">{day.postings.map(({entry,amount_cents,balance_cents})=>{
@@ -629,9 +655,8 @@ export function AccountWorkspace({
                       <span className="reconciliation-posting-amount"><b className={amount_cents>0?"book-in":"book-out"}>{amount_cents>0?"+":"−"} ¥ {money(Math.abs(amount_cents))}</b><small>余额 ¥ {money(balance_cents)}</small></span>
                     </button>;
                   })}</div>
-                </section>)}
-                {!reconciliation.length&&<div className="empty">这个账户还没有流水，当前余额就是期初余额。</div>}
-              </div>
+                </section>}
+              </ReconciliationDays>
             </>}
           </> : <div className="empty">当前类型下还没有账户。</div>}
         </div>}

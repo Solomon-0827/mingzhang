@@ -11,6 +11,7 @@ import React, {
 } from "react";
 import { createRoot } from "react-dom/client";
 import { useFeedback } from "./feedback";
+import { LedgerDialog as Modal } from "./ledger-dialog";
 import {
   Area,
   AreaChart,
@@ -1568,76 +1569,6 @@ function Empty({ text, action }: { text: string; action?: () => void }) {
         <button aria-label="开始记录" title="开始记录" className="text-button" onClick={action}><Plus size={18} aria-hidden="true" /></button>
       )}
     </div>
-  );
-}
-function Modal({
-  title,
-  onClose,
-  children,
-}: {
-  title: string;
-  onClose: () => void;
-  children: React.ReactNode;
-}) {
-  const dialogRef = useRef<HTMLElement>(null);
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    return () => previous?.focus();
-  }, []);
-  return (
-    <motion.div
-      initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.18 }}
-      className="modal-backdrop"
-      onClick={(event) => {
-        if (event.target === event.currentTarget) {
-          event.stopPropagation();
-          onClose();
-        }
-      }}
-    >
-      <motion.section
-        initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-        className="modal"
-        ref={dialogRef}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            event.stopPropagation();
-            onClose();
-          }
-          if (event.key === "Tab") {
-            const fields = dialogRef.current?.querySelectorAll<HTMLElement>(
-              "button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href]",
-            );
-            if (!fields?.length) return;
-            const first = fields[0],
-              last = fields[fields.length - 1];
-            if (event.shiftKey && document.activeElement === first) {
-              event.preventDefault();
-              last.focus();
-            } else if (!event.shiftKey && document.activeElement === last) {
-              event.preventDefault();
-              first.focus();
-            }
-          }
-        }}
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-      >
-        <div className="modal-head">
-          <h2>{title}</h2>
-          <button
-            aria-label="关闭窗口" title="关闭窗口"
-            className="icon-button"
-            onClick={onClose}
-          >
-            <X size={20} />
-          </button>
-        </div>
-        {children}
-      </motion.section>
-    </motion.div>
   );
 }
 function EntryDialog({
