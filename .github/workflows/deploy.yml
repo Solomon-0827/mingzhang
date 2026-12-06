@@ -1,9 +1,9 @@
 name: Verify and deploy
 on:
   pull_request:
-    branches: [feat/first-release]
+    branches: [main]
   push:
-    branches: [feat/first-release]
+    branches: [main]
   workflow_dispatch:
     inputs:
       package_desktop:
@@ -100,7 +100,7 @@ jobs:
           retention-days: 1
   package-mac:
     needs: [changes, verify]
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/feat/first-release' && needs.changes.outputs.desktop == 'true'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.changes.outputs.desktop == 'true'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -118,7 +118,7 @@ jobs:
           retention-days: 1
   package-windows:
     needs: [changes, verify]
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/feat/first-release' && needs.changes.outputs.desktop == 'true'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.changes.outputs.desktop == 'true'
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
@@ -139,7 +139,7 @@ jobs:
     if: >-
       always() &&
       github.event_name != 'pull_request' &&
-      github.ref == 'refs/heads/feat/first-release' &&
+      github.ref == 'refs/heads/main' &&
       needs.verify.result == 'success' &&
       (
         needs.changes.outputs.desktop != 'true' ||
@@ -170,7 +170,7 @@ jobs:
           REVISION: ${{ github.sha }}
           REPOSITORY: ${{ github.repository }}
         run: |
-          latest=$(gh api "repos/$REPOSITORY/git/ref/heads/feat/first-release" --jq .object.sha)
+          latest=$(gh api "repos/$REPOSITORY/git/ref/heads/main" --jq .object.sha)
           test "$latest" = "$REVISION" || { echo 'A newer commit exists; refusing stale deployment'; exit 1; }
       - name: Install SSH identity
         env:
