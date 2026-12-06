@@ -2,6 +2,7 @@ import { entryDetails } from "./entry-kinds";
 import { projectLedger } from "./ledger-projection";
 import { mutationTarget, type OfflineMutation } from "./mutations";
 import { entriesNewestFirst, type Account, type CategoryChange, type Entry, type State } from "./types";
+import { textLength, trimLedgerText } from "./validation";
 
 export type { OfflineMutation } from "./mutations";
 
@@ -135,10 +136,20 @@ export function applyMutation(state: State, mutation: OfflineMutation): State {
       const activeFavorites = catalog ? favorites.filter(path =>
         Object.hasOwn(catalog.items, path) && !catalog.hidden.includes(path) && !catalog.retired?.includes(path)
       ) : favorites;
-      const ranks = new Map(order.accounts.map((id, index) => [id, index]));
-      const groupRanks = new Map((order.account_groups || []).map((id, index) => [id, index]));
-      return { ...state, ordering: { ...order, favorites: [...new Set(activeFavorites)].slice(0, 9), version: order.version + 1 },
-        accounts: [...state.accounts].sort((a, b) => (ranks.get(a.id) ?? order.accounts.length) - (ranks.get(b.id) ?? order.accounts.length)),
+      const accountIds = new Set(state.accounts.map(account => account.id));
+      const groupIds = new Set(state.account_groups.map(group => group.id));
+      const groups = order.account_groups ?? state.ordering?.account_groups ?? [];
+      const ordering = {
+        accounts: [...new Set(order.accounts.filter(id => accountIds.has(id)))],
+        account_groups: [...new Set(groups.filter(id => groupIds.has(id)))],
+        categories: [...new Set(order.categories.filter(path => trimLedgerText(path) && textLength(path) <= 120))],
+        favorites: [...new Set(activeFavorites)].slice(0, 9),
+        version: order.version + 1,
+      };
+      const ranks = new Map(ordering.accounts.map((id, index) => [id, index]));
+      const groupRanks = new Map(ordering.account_groups.map((id, index) => [id, index]));
+      return { ...state, ordering,
+        accounts: [...state.accounts].sort((a, b) => (ranks.get(a.id) ?? ranks.size) - (ranks.get(b.id) ?? ranks.size)),
         account_groups: [...state.account_groups].sort((a, b) => (groupRanks.get(a.id) ?? groupRanks.size) - (groupRanks.get(b.id) ?? groupRanks.size)) };
     }
     default:
