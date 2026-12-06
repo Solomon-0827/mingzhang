@@ -1,4 +1,4 @@
-import type { OfflineMutation } from "./offline-mutations";
+import { entryCreate, type MutationBodies, type OfflineMutation } from "./mutations";
 
 export const queueKey = "mingzhang.offline-mutations.v1";
 export const blockedKey = "mingzhang.offline-mutations.blocked.v1";
@@ -66,10 +66,10 @@ export function readLegacy(storage: Storage) {
   });
   const rejections = readJson(storage.getItem(blockedKey));
   const entryKeys = new Map<string, string>();
-  function addEntry(entry: Record<string, unknown> & { id: string }, createdAt = 0) {
+  function addEntry(entry: MutationBodies["entry.create"], createdAt = 0) {
     if (ids.has(entry.id)) return;
     ids.add(entry.id);
-    items.push({ id: entry.id, type: "entry.create", path: "/entries", method: "POST", body: entry, createdAt });
+    items.push({ id: entry.id, ...entryCreate(entry), createdAt });
   }
   for (let index = 0; index < storage.length; index += 1) {
     const key = storage.key(index);

@@ -10,6 +10,7 @@ import {
 } from "./blocked-sync";
 import { api, RequestError, requestDeadlineMs, type Entry, type State } from "./types";
 import { applyMutation, type OfflineMutation } from "./offline-mutations";
+import { accountUpdate, orderUpdate, type MutationBodies } from "./mutations";
 
 class MemoryStorage implements Storage {
   private values = new Map<string, string>();
@@ -409,7 +410,7 @@ describe("transactional sync queue", () => {
     expect(order).toHaveLength(400);
     expect(new Set(order).size).toBe(400);
     for (let i = 0; i < 2; i += 1)
-      expect(reloaded.view().items.filter(item => String(item.body.id).startsWith(i + "-")).map(item => item.body.id))
+      expect(reloaded.view().items.filter(item => String((item.body as MutationBodies["entry.create"]).id).startsWith(i + "-")).map(item => (item.body as MutationBodies["entry.create"]).id))
         .toEqual(Array.from({ length: 200 }, (_, index) => `${i}-${index}`));
     await Promise.all([queue.flush(), other.flush()]);
     expect(send.mock.calls.map(([item]) => item.id)).toEqual(order);
@@ -507,7 +508,7 @@ describe("transactional sync queue", () => {
     expect(reloaded.view().state?.entries).toHaveLength(2);
     expect(await reloaded.flush()).toBe("idle");
     expect(await reloaded.flush({ kind: "edit", target, change: createEntry("replacement") })).toBe("synced");
-    expect(send.mock.calls.map(([item]) => item.body.id)).toEqual(["first", "replacement", "later"]);
+    expect(send.mock.calls.map(([item]) => (item.body as MutationBodies["entry.create"]).id)).toEqual(["first", "replacement", "later"]);
     expect(send.mock.calls[1][0].id).not.toBe(target.id);
     expect(send.mock.calls[1][0].createdAt).toBe(target.createdAt);
     expect(reloaded.view().count).toBe(0);
@@ -544,7 +545,7 @@ describe("transactional sync queue", () => {
     expect(await queue.flush(discard(queue.blocked()!, confirm))).toBe("synced");
     expect(queue.view().state?.entries.map(item => item.id)).toEqual(["follower"]);
     expect(queue.view().count).toBe(0);
-    expect(send.mock.calls.map(([item]) => item.body.id)).toEqual(["discard", "follower"]);
+    expect(send.mock.calls.map(([item]) => (item.body as MutationBodies["entry.create"]).id)).toEqual(["discard", "follower"]);
   });
 
   it("acknowledges a retry with a lost response before offering discard confirmation", async () => {
@@ -644,7 +645,7 @@ describe("transactional sync queue", () => {
     });
     expect(await queue.flush()).toBe("synced");
     expect(fetchSnapshot).toHaveBeenCalledTimes(2);
-    expect(send.mock.calls.map(([item]) => item.body.id)).toEqual(["head", "added-during-send"]);
+    expect(send.mock.calls.map(([item]) => (item.body as MutationBodies["entry.create"]).id)).toEqual(["head", "added-during-send"]);
     expect(queue.view().count).toBe(0);
   });
 
@@ -676,7 +677,7 @@ describe("transactional sync queue", () => {
     expect(other.view().state?.category_catalog?.version).toBe(2);
     await other.enqueue(category("随后提交", other.view().state!.category_catalog!.version));
     expect(await other.flush()).toBe("synced");
-    expect(send.mock.calls.map(([item]) => item.body.version)).toEqual([1, 1, 2]);
+    expect(send.mock.calls.map(([item]) => (item.body as MutationBodies["category.change"]).version)).toEqual([1, 1, 2]);
     expect(send.mock.calls[1][0].id).toBe(send.mock.calls[0][0].id);
     expect(other.view().state?.category_catalog?.version).toBe(3);
   });
@@ -742,13 +743,13 @@ describe("transactional sync queue", () => {
     await queue.enqueue(createEntry("memory1"));
     await queue.enqueue(createEntry("memory2"));
     expect(queue.view()).toMatchObject({ count: 3, memoryCount: 2, storageError: true });
-    expect((await store.list()).map(record => record.item.body.id)).toEqual(["durable"]);
+    expect((await store.list()).map(record => (record.item.body as MutationBodies["entry.create"]).id)).toEqual(["durable"]);
     send.mockImplementationOnce(async () => { full = false; })
       .mockImplementationOnce(async () => {
-        expect((await store.list()).map(record => record.item.body.id)).toEqual(["memory1", "memory2"]);
+        expect((await store.list()).map(record => (record.item.body as MutationBodies["entry.create"]).id)).toEqual(["memory1", "memory2"]);
       });
     expect(await queue.flush()).toBe("synced");
-    expect(send.mock.calls.map(([item]) => item.body.id)).toEqual(["durable", "memory1", "memory2"]);
+    expect(send.mock.calls.map(([item]) => (item.body as MutationBodies["entry.create"]).id)).toEqual(["durable", "memory1", "memory2"]);
     expect(queue.view()).toMatchObject({ count: 0, memoryCount: 0, storageError: false });
   });
 
@@ -837,7 +838,7 @@ describe("transactional sync queue", () => {
     expect(queue.view()).toMatchObject({ fallback: true, count: 2, memoryCount: 1 });
     expect(storage.getItem(key)).toBe(v1);
     expect(await queue.flush()).toBe("synced");
-    expect(send.mock.calls.map(([item]) => item.body.id)).toEqual(["legacy", "memory"]);
+    expect(send.mock.calls.map(([item]) => (item.body as MutationBodies["entry.create"]).id)).toEqual(["legacy", "memory"]);
     expect(storage.getItem(key)).toBeNull();
     expect(storage.getItem(queueKey)).toBeNull();
   });
@@ -893,9 +894,9 @@ describe("transactional sync queue", () => {
 describe("blocked sync recovery", () => {
   it("only rebases category additions with no possible overwrite", () => {
     const add = { ...category("新分类", 0), id: "add", createdAt: 1 };
-    const deleteCategory = { ...add, body: { ...add.body, action: "delete" } };
-    const order = { ...rawEntry("order"), type: "order.update", path: "/display-order" } as const;
-    const account = { ...rawEntry("account"), type: "account.update", path: "/accounts/cash" } as const;
+    const deleteCategory = { ...add, body: { ...add.body, action: "delete" as const } };
+    const order = { ...orderUpdate({ accounts: [], categories: [], version: 1 }), id: "order", createdAt: 1 };
+    const account = { ...accountUpdate(snapshot.accounts[0]), id: "account", createdAt: 1 };
     expect(canRebase(add, withCatalog)).toBe(true);
     expect(rebaseChange(add, withCatalog).body.version).toBe(1);
     expect(canRebase(add, { ...withCatalog, category_catalog: { ...withCatalog.category_catalog, hidden: ["新分类"] } })).toBe(false);
@@ -903,8 +904,9 @@ describe("blocked sync recovery", () => {
   });
 
   it.each(["account.update", "order.update"] as const)("offers latest settings instead of rebase for %s", type => {
-    const body = type === "order.update" ? { accounts: ["cash"], categories: [], version: 0 } : entry("cash");
-    const item = { ...rawEntry("stale"), type, body, blocked: { status: 409, message: "过期", at: 1 } };
+    const change = type === "order.update"
+      ? orderUpdate({ accounts: ["cash"], categories: [], version: 0 }) : accountUpdate(snapshot.accounts[0]);
+    const item: BlockedMutation = { ...change, id: "stale", createdAt: 1, blocked: { status: 409, message: "过期", at: 1 } };
     const callbacks = { onRetry: vi.fn(), onEdit: vi.fn(), onRebase: vi.fn(), onOpenSettings: vi.fn(), onDiscard: vi.fn() };
     const panel = renderToStaticMarkup(createElement(BlockedSyncDetails, { item, state: snapshot, waiting: 0, ...callbacks }));
     expect(panel).toContain("打开最新设置");
@@ -950,9 +952,9 @@ describe("blocked sync recovery", () => {
     const state = { ...snapshot, accounts: [...snapshot.accounts, { ...snapshot.accounts[0], id: "bank", name: "银行卡" }],
       ordering: { accounts: ["cash", "bank"], categories: ["A", "B"], favorites: ["A"], version: 3 },
       category_catalog: { items: { A: ["expense"], B: ["expense"] }, hidden: [], version: 1 } };
-    const item = { id: "order", type: "order.update", path: "/display-order", method: "PUT", createdAt: 1,
+    const item: BlockedMutation = { id: "order", type: "order.update", path: "/display-order", method: "PUT", createdAt: 1,
       body: { accounts: ["bank", "cash"], categories: ["B", "A"], favorites: ["B"], version: 2 },
-      blocked: { status: 409, message: "排序已更新", at: 1 } } as const;
+      blocked: { status: 409, message: "排序已更新", at: 1 } };
     expect(describeBlocked(item, state).fields).toEqual([
       ["账户顺序", "「现金」、「银行卡」 → 「银行卡」、「现金」"],
       ["分类顺序", "「A」、「B」 → 「B」、「A」"],

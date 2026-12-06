@@ -29,7 +29,8 @@ export type Entry = {
   created_at?: string;
   sort_order?: number;
 };
-export function entriesNewestFirst(a: Entry, b: Entry) {
+type EntryOrder = Pick<Entry, "date" | "created_at" | "sort_order">;
+export function entriesNewestFirst(a: EntryOrder, b: EntryOrder) {
   return b.date.localeCompare(a.date)
     || (b.created_at || "").localeCompare(a.created_at || "")
     || (b.sort_order || 0) - (a.sort_order || 0);

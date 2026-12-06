@@ -1,4 +1,5 @@
-import { replayMutations, type OfflineMutation } from "./offline-mutations";
+import type { NewMutation } from "./mutations";
+import { applyMutations, type OfflineMutation } from "./offline-mutations";
 import {
   evictCaches, evictLegacySnapshot, isQuota, localStorageStore, openMutationStore, readJson,
   removeImported, snapshotKey, type QueueRecord,
@@ -10,7 +11,6 @@ const syncLock = "mingzhang.offline-mutations.v1.sync";
 export const inFlightTimeout = 4 * requestDeadlineMs;
 
 export type BlockedMutation = OfflineMutation & { blocked: NonNullable<QueueRecord["blocked"]> };
-type NewMutation = Omit<OfflineMutation, "id" | "createdAt">;
 export type QueueAction =
   | { kind: "retry"; target: OfflineMutation }
   | { kind: "discard"; target: OfflineMutation; confirm: (snapshot: State) => boolean }
@@ -169,7 +169,7 @@ export function createSyncQueue({
     const committed = new Set(cache?.committed);
     return {
       items, count: items.length, blocked: blocked(), snapshot: cache?.snapshot ?? null,
-      state: cache ? replayMutations(cache.snapshot, items.filter(item => !committed.has(item.id))) : null,
+      state: cache ? applyMutations(cache.snapshot, items.filter(item => !committed.has(item.id))) : null,
       fallback, memoryCount: memory.length, statusUnsaved: Boolean(records[0]?.statusUnsaved),
       storageError: Boolean(memory.length || records[0]?.statusUnsaved),
       headSending: (records[0] ?? memory[0])?.status === "in_flight",

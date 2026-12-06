@@ -18,14 +18,14 @@ export function outstandingEntries(entries: readonly Entry[]) {
   return entries.filter(entry => !entry.deleted && (entry.kind === "lend" || entry.kind === "borrow") && entry.remaining_cents !== 0);
 }
 
-export function accountPostings(entry: Entry): [string, number][] {
+export function accountPostings(entry: Pick<Entry, "kind" | "account_id" | "to_account_id" | "amount_cents">): [string, number][] {
   const { primarySign, targetSign } = entryMovement(entry.kind);
   const postings: [string, number][] = [[entry.account_id, primarySign * entry.amount_cents]];
   if (entry.to_account_id && targetSign) postings.push([entry.to_account_id, targetSign * entry.amount_cents]);
   return postings;
 }
 
-export function projectLedger(accounts: readonly Account[], entries: readonly Entry[]) {
+export function projectLedger(accounts: readonly Omit<Account, "balance_cents">[], entries: readonly Omit<Entry, "remaining_cents">[]) {
   const balances = new Map(accounts.map(account => [account.id, account.opening_cents]));
   const settled = new Map<string, number>();
   for (const entry of entries) {
