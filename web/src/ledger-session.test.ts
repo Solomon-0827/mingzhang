@@ -78,6 +78,32 @@ async function expectNextFlush(queue: ReturnType<typeof setup>["queue"], delay: 
 }
 
 describe("ledger session startup", () => {
+  it.each([true, false])("finishes the startup check when sign-in refresh finishes first: %s", async signInFirst => {
+    const { session, queue } = setup();
+    const initial = deferred<typeof refreshed>();
+    const signedIn = deferred<typeof refreshed>();
+    queue.refresh.mockReturnValueOnce(initial.promise).mockReturnValueOnce(signedIn.promise);
+    const startup = session.start();
+    await vi.advanceTimersByTimeAsync(0);
+    const login = session.signIn("password");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(queue.refresh).toHaveBeenCalledTimes(2);
+
+    if (signInFirst) {
+      signedIn.resolve(refreshed);
+      await login;
+      expect(session.status()).toMatchObject({ logged: true, checked: true });
+      initial.resolve(refreshed);
+    } else {
+      initial.resolve(refreshed);
+      await startup;
+      expect(session.status()).toMatchObject({ logged: false, checked: true });
+      signedIn.resolve(refreshed);
+    }
+    await Promise.all([startup, login]);
+    expect(session.status()).toMatchObject({ logged: true, checked: true });
+  });
+
   it("opens a cached desktop ledger before checking auth and closes silently on 401", async () => {
     const { session, queue, fetch, report, onSignedOut } = setup({ desktop: true, cached: true });
     const response = deferred<Response>();
@@ -125,6 +151,37 @@ describe("ledger session startup", () => {
 });
 
 describe("ledger session authentication", () => {
+  it("completes logout when the server session has already expired", async () => {
+    const { session, fetch, report, onSignedOut } = setup();
+    await session.start();
+    fetch.mockResolvedValueOnce(unauthorizedResponse());
+    await expect(session.signOut()).resolves.toBe(true);
+    expect(session.status().logged).toBe(false);
+    expect(report.error.mock.calls).toEqual([["请重新登录"]]);
+    expect(onSignedOut).toHaveBeenCalledOnce();
+  });
+
+  it("ignores a 401 from a background request started during login", async () => {
+    const { session, queue, fetch, report, onSignedOut } = setup();
+    await session.start();
+    await session.signOut();
+    const loginResponse = deferred<Response>();
+    const backgroundResponse = deferred<Response>();
+    fetch.mockReturnValueOnce(loginResponse.promise).mockReturnValueOnce(backgroundResponse.promise);
+    queue.refresh.mockImplementationOnce(() => api("/sync-state", {}));
+    const login = session.signIn("password");
+    session.setOnline(true);
+    expect(fetch).toHaveBeenLastCalledWith("/api/sync-state", expect.anything());
+    loginResponse.resolve(Response.json({ ok: true }));
+    await expect(login).resolves.toEqual(refreshed);
+
+    backgroundResponse.resolve(unauthorizedResponse());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.status()).toMatchObject({ logged: true, checked: true });
+    expect(onSignedOut).toHaveBeenCalledOnce();
+    expect(report.error.mock.calls).toEqual([[""]]);
+  });
+
   it("ignores late refresh results and skips recovery callbacks after logout", async () => {
     const { session, queue, fetch, report } = setup();
     await session.start();
@@ -202,6 +259,36 @@ describe("ledger session authentication", () => {
 });
 
 describe("ledger session sync", () => {
+  it("asks the user to log in before a signed-out snapshot action without refreshing", async () => {
+    const { session, queue, fetch, report } = setup();
+    fetch.mockResolvedValueOnce(unauthorizedResponse());
+    queue.refresh.mockImplementationOnce(() => api("/sync-state", {}));
+    await session.start();
+
+    const onSnapshot = vi.fn();
+    await session.withFreshSnapshot(onSnapshot);
+    expect(report.error.mock.calls).toEqual([["请重新登录"]]);
+    expect(queue.refresh).toHaveBeenCalledOnce();
+    expect(onSnapshot).not.toHaveBeenCalled();
+  });
+
+  it("reports an expired snapshot action even while cached startup is pending", async () => {
+    const { session, queue, fetch, report } = setup({ desktop: true, cached: true });
+    const initial = deferred<typeof refreshed>();
+    queue.refresh.mockReturnValueOnce(initial.promise).mockImplementationOnce(() => api("/sync-state", {}));
+    const startup = session.start();
+    await vi.advanceTimersByTimeAsync(0);
+    fetch.mockResolvedValueOnce(unauthorizedResponse());
+
+    const onSnapshot = vi.fn();
+    await session.withFreshSnapshot(onSnapshot);
+    initial.resolve(refreshed);
+    await startup;
+    expect(report.error.mock.calls).toEqual([["请重新登录"]]);
+    expect(session.status().logged).toBe(false);
+    expect(onSnapshot).not.toHaveBeenCalled();
+  });
+
   it("reports a signed-out queue action and silently skips a flush without an action", async () => {
     const { session, queue, fetch, report } = setup();
     fetch.mockResolvedValueOnce(unauthorizedResponse());
@@ -232,6 +319,20 @@ describe("ledger session sync", () => {
     await session.act(action);
     await expectNextFlush(queue, 5000);
   });
+
+  it.each(["in-flight", "no-snapshot", "receipt-unavailable", "changed"] as const)(
+    "preserves retry backoff when a queue action throws for %s",
+    async result => {
+      const { session, queue } = setup();
+      queue.flush.mockResolvedValue("retryable");
+      await session.start();
+      await expectNextFlush(queue, 5000);
+      queue.flush.mockResolvedValueOnce(result);
+      await expect(session.act(action)).rejects.toThrow();
+      await session.act(action);
+      await expectNextFlush(queue, 20000);
+    },
+  );
 
   it.each(["retry", "sending"] as const)("waits until the queue's %s deadline", async wait => {
     const { session, queue, report } = setup();

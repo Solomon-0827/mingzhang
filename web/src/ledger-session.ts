@@ -38,6 +38,7 @@ export function createLedgerSession({
   let unregisterUnauthorized: (() => void) | undefined;
   let unsubscribeQueue: (() => void) | undefined;
   let pendingFlush = 0;
+  let pendingSnapshotRefreshes = 0;
   let retryTimer: number | undefined;
   let refreshTimer: number | undefined;
   let retryDelay = initialRetryDelay;
@@ -63,6 +64,7 @@ export function createLedgerSession({
 
   function advanceEpoch() {
     epoch += 1;
+    pendingSnapshotRefreshes = 0;
     cancelRetry();
     cancelRefresh();
     retryDelay = initialRetryDelay;
@@ -80,7 +82,8 @@ export function createLedgerSession({
 
   function unauthorized() {
     if (!status.logged) return;
-    const silent = starting;
+    // A user waiting on a queue action needs feedback even during startup.
+    const silent = starting && pendingSnapshotRefreshes === 0;
     close();
     report.error(silent ? "" : "请重新登录");
   }
@@ -119,7 +122,6 @@ export function createLedgerSession({
       checkTail = result === "idle" || result === "synced" || result === "changed" ||
         result === "already-synced" || result === "discarded-elsewhere" || result === "cancelled";
       const wait = typeof result === "object" ? result : null;
-      if (result !== "retryable" && !wait) retryDelay = initialRetryDelay;
       if (result === "in-flight") throw new Error("这条修改正在同步，请等本次同步结束。");
       if (result === "no-snapshot") throw new Error("联网后才能放弃这条修改");
       if (result === "receipt-unavailable") throw new Error("暂时无法核对同步状态，请刷新后重试。");
@@ -141,6 +143,7 @@ export function createLedgerSession({
         }
         return;
       }
+      retryDelay = initialRetryDelay;
       if (result === "unauthorized") {
         unauthorized();
         return;
@@ -177,6 +180,7 @@ export function createLedgerSession({
       if (result.reconciled) report.clearConnectionError();
       update({
         logged: true,
+        checked: status.checked || signingIn,
         lastSync: result.reconciled
           ? new Date(now()).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })
           : status.lastSync,
@@ -226,7 +230,7 @@ export function createLedgerSession({
         reportFailure(error, startedIn);
       }
     } finally {
-      if (isCurrent(startedIn)) {
+      if (active) {
         starting = false;
         update({ checked: true });
       }
@@ -236,12 +240,13 @@ export function createLedgerSession({
   async function signIn(password: string) {
     if (!active) return;
     starting = false;
-    advanceEpoch();
-    const startedIn = epoch;
+    let startedIn = epoch;
     report.error("");
     try {
       await api("/login", { password });
       if (!isCurrent(startedIn)) return;
+      advanceEpoch();
+      startedIn = epoch;
       return await refreshLedger(false, true);
     } catch (error) {
       reportFailure(error, startedIn);
@@ -251,7 +256,12 @@ export function createLedgerSession({
   async function signOut() {
     if (!active || !status.logged) return false;
     const startedIn = epoch;
-    await api("/logout", {});
+    try {
+      await api("/logout", {});
+    } catch (error) {
+      if (isUnauthorized(error) && active && !status.logged) return true;
+      throw error;
+    }
     if (!isCurrent(startedIn)) return false;
     close();
     return true;
@@ -275,8 +285,15 @@ export function createLedgerSession({
       report.notice("密码已修改，请使用新密码登录。");
     },
     async withFreshSnapshot(fn: (snapshot: State) => void | Promise<void>) {
+      if (!status.logged) {
+        report.error("请重新登录");
+        return;
+      }
       const startedIn = epoch;
-      const result = await refreshLedger(false);
+      pendingSnapshotRefreshes += 1;
+      const result = await refreshLedger(false).finally(() => {
+        if (startedIn === epoch) pendingSnapshotRefreshes -= 1;
+      });
       if (result && isCurrent(startedIn)) await fn(result.snapshot);
     },
     async retryStorage() {
