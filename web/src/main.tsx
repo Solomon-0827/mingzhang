@@ -1,9 +1,8 @@
-import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, BookOpen, ChartNoAxesCombined, Check, CircleAlert, ChevronLeft, ChevronRight, CircleArrowUp, Copy, Database, Download, FileUp, Import, LayoutDashboard, LoaderCircle, LogIn, LogOut, PanelLeftClose, PanelLeftOpen, PencilLine, Plus, RefreshCw, RotateCcw, ScanEye, Search, Settings, Trash2, Undo2, Wallet, X } from "lucide-react";
+import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, BookOpen, ChartNoAxesCombined, Check, CircleAlert, ChevronLeft, ChevronRight, CircleArrowUp, Copy, Database, LayoutDashboard, LoaderCircle, LogIn, LogOut, PanelLeftClose, PanelLeftOpen, PencilLine, Plus, RotateCcw, Search, Settings, Trash2, Wallet, X } from "lucide-react";
 import { DesktopDownloads } from "./desktop-downloads";
 import { motion, MotionConfig } from "motion/react";
 import React, {
   useCallback,
-  useId,
   useEffect,
   useMemo,
   useRef,
@@ -29,15 +28,16 @@ import {
   Report,
   State,
   accountLabels,
-  api,
-  cents,
   money,
   today,
 } from "./types";
-import { AccountSelect, ControlTheme, StyledDate, StyledSelect, CategorySelect } from "./controls";
-import { categoryLeaf } from "./category-groups";
-import { allKindOptions, categoryOptions, changeEntryKind, defaultCategories, entryAccountOptions, entryError,
-  entryRoles, initializeEntryDraft, kindLabel, kindOptions, referenceOptions } from "./entry-kinds";
+import { ControlTheme, StyledDate, StyledSelect } from "./controls";
+import { allKindOptions, defaultCategories, kindLabel } from "./entry-kinds";
+import { blankEntry, copyDraft, settlementDraft } from "./entry-draft";
+import { AccountDialog } from "./account-dialog";
+import { EntryDialog } from "./entry-dialog";
+import { DataPage } from "./data-page";
+import { Empty } from "./empty";
 import { balanceTotal, emptyReport, entryMovement, outstandingEntries, periodTotals, projectReport } from "./ledger-projection";
 import { BookList, AccountWorkspace } from "./ledger-views";
 import "./style.css";
@@ -48,7 +48,7 @@ import {
   categoryChange, entryCreate, entryDelete, entryRestore, entryUpdate, mutationTarget, orderUpdate,
 } from "./mutations";
 import type { BlockedMutation } from "./sync-queue";
-import { BlockedSyncDetails, EntryRecoveryComparison, describeBlocked, entryRecoveryChange, prepareEntryRecovery, rebaseChange, recoverySettings } from "./blocked-sync";
+import { BlockedSyncDetails, describeBlocked, entryRecoveryChange, prepareEntryRecovery, rebaseChange, recoverySettings } from "./blocked-sync";
 import { useLedgerSession } from "./use-ledger-session";
 
 type DesktopUpdateState = {
@@ -85,22 +85,6 @@ declare global {
   }
 }
 
-const newEntry = (account = ""): Entry => ({
-  id: crypto.randomUUID(),
-  date: today(),
-  kind: "expense",
-  amount_cents: 0,
-  account_id: account,
-  to_account_id: null,
-  category: defaultCategories[0],
-  merchant: "",
-  memo: "",
-  counterparty: "",
-  reference_id: null,
-  version: 1,
-  deleted: 0,
-  remaining_cents: 0,
-});
 function App() {
   const [password, setPassword] = useState(""),
     [busy, setBusy] = useState(false);
@@ -267,7 +251,7 @@ function App() {
       document.getElementById("home-amount")?.focus();
       return;
     }
-    setEditor(newEntry());
+    setEditor(blankEntry());
     setEditorMode("new");
   }, [state, page, navigate, setNotice]);
   useEffect(() => {
@@ -285,7 +269,7 @@ function App() {
   }
   function openBlockedEditor(target: BlockedMutation) {
     return session.withFreshSnapshot(snapshot => {
-      setBlockedEditor({ target, ...prepareEntryRecovery(target, snapshot, newEntry()) });
+      setBlockedEditor({ target, ...prepareEntryRecovery(target, snapshot, blankEntry()) });
     });
   }
   function rebaseBlocked(target: BlockedMutation) {
@@ -588,7 +572,7 @@ function App() {
               <EntryDialog
                 inline
                 onRefresh={() => refresh().then(result => { if (result) setNotice("已同步最新账本"); }).catch((e) => setError(e.message))}
-                initial={newEntry()}
+                initial={blankEntry()}
                 editing={false}
                 state={state}
                 onClose={() => {}}
@@ -1135,12 +1119,7 @@ function App() {
                                     <button
                                       aria-label="复制交易" title="复制交易"
                                       onClick={() => {
-                                        setEditor({
-                                          ...x,
-                                          id: crypto.randomUUID(),
-                                          date: today(),
-                                          version: 1,
-                                        });
+                                        setEditor(copyDraft(x));
                                         setEditorMode("copy");
                                       }}
                                     >
@@ -1204,14 +1183,7 @@ function App() {
                     {x.remaining_cents > 0 && <button aria-label={x.kind === "lend" ? "记录回款" : "记录还款"} title={x.kind === "lend" ? "记录回款" : "记录还款"}
                       className="text-button"
                       onClick={() => {
-                        setEditor({
-                          ...newEntry(x.account_id),
-                          kind: x.kind === "lend" ? "collect" : "repay",
-                          reference_id: x.id,
-                          amount_cents: x.remaining_cents,
-                          counterparty: x.counterparty,
-                          category: "",
-                        });
+                        setEditor(settlementDraft(x));
                         setEditorMode("new");
                       }}
                     ><ArrowLeftRight size={18} aria-hidden="true" /></button>}
@@ -1324,657 +1296,6 @@ function Metric({
     </div>
   );
 }
-function Empty({ text, action }: { text: string; action?: () => void }) {
-  return (
-    <div className="empty">
-      <BookOpen size={28} />
-      <p>{text}</p>
-      {action && (
-        <button aria-label="开始记录" title="开始记录" className="text-button" onClick={action}><Plus size={18} aria-hidden="true" /></button>
-      )}
-    </div>
-  );
-}
-function EntryDialog({
-  inline = false,
-  recovering = false,
-  copying = false,
-  recoveryQueued,
-  validationState,
-  onRefresh,
-  initial,
-  editing,
-  state,
-  onClose,
-  onSave,
-}: {
-  inline?: boolean;
-  recovering?: boolean;
-  copying?: boolean;
-  recoveryQueued?: Entry;
-  validationState?: State;
-  onRefresh?: () => void;
-  initial: Entry;
-  editing: boolean;
-  state: State;
-  onClose: () => void;
-  onSave: (entry: Entry) => Promise<void>;
-}) {
-  const { accounts, entries, category_catalog: catalog } = state;
-  const favorites = state.ordering?.favorites ?? [];
-  const newDraft = !editing && !recovering && !copying;
-  const [value, setValue] = useState(() => initializeEntryDraft(initial, state,
-    copying ? "copy" : newDraft ? "new" : "edit")),
-    [amount, setAmount] = useState(
-      initial.amount_cents ? String(initial.amount_cents / 100) : "",
-    ),
-    [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
-  const kindMotionId = useId();
-  const selectedAccount = accounts.find(account => account.id === value.account_id);
-  const amountRef = useRef<HTMLInputElement>(null);
-  const set = <K extends keyof Entry>(key: K, v: Entry[K]) =>
-    setValue((old) => ({ ...old, [key]: v }));
-  const roles = entryRoles(value);
-  const options = categoryOptions(state, value);
-  const sourceOptions = entryAccountOptions(state, value);
-  useEffect(() => {
-    if (!editing && !recovering && catalog && roles.category && !options.includes(value.category)) {
-      setValue(old => ({ ...old, category: options[0] ?? "" }));
-    }
-  }, [catalog, value.kind, value.category, editing, recovering]);
-  const amountField = (
-      <label className="amount-input">
-        金额（人民币）
-        <div>
-          <span>¥</span>
-          <input
-            aria-label="金额"
-            id={inline ? "home-amount" : undefined}
-            ref={amountRef}
-            autoFocus
-            required
-            inputMode="decimal"
-            placeholder="0.00"
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-          />
-        </div>
-      </label>
-  );
-  let recoveryAmount = value.amount_cents;
-  if (recoveryQueued) {
-    try { recoveryAmount = cents(amount); }
-    catch { /* The form reports an invalid amount on submit. */ }
-  }
-  const saveLabel = recovering ? "保存并重新同步" : "记一笔";
-  const form = (
-    <form
-      onSubmit={async (e) => {
-        e.preventDefault();
-        setError("");
-        setBusy(true);
-        try {
-          const current = validationState ?? state;
-          const draft = copying ? initializeEntryDraft(value, current, "copy") : value;
-          const next = { ...draft, amount_cents: cents(amount) };
-          const error = entryError(next, current);
-          if (error) throw new Error(error);
-          await onSave(next);
-          if (inline) {
-            setValue({
-              ...newEntry(value.account_id),
-              kind: value.kind,
-              category: value.category,
-              date: value.date,
-            });
-            setAmount("");
-            amountRef.current?.focus();
-          }
-        } catch (e) {
-          setError((e as Error).message);
-        } finally {
-          setBusy(false);
-        }
-      }}
-    >
-      <div className="entry-kinds">
-        {inline && <h1 className="entry-inline-title">记一笔</h1>}
-        {kindOptions(newDraft ? undefined : initial.kind).map(([k, v]) => (
-          <button
-            type="button"
-            className={value.kind === k ? "selected" : ""}
-            key={k}
-            onClick={() => setValue(changeEntryKind(value, k, state))}
-          >
-            {value.kind === k && <motion.span className="kind-selection" layoutId={`entry-kind-${kindMotionId}`} transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }} />}
-            <span className="kind-label">{v}</span>
-          </button>
-        ))}
-      </div>
-      {!inline && amountField}
-        {roles.category && (
-          <label className="entry-category">
-            分类
-            <CategorySelect options={options} value={value.category}
-              onChange={e => set("category", e.target.value)} />
-          </label>
-        )}
-      <div className="form-grid">
-        <label>
-          日期
-          <StyledDate
-            aria-label="日期"
-            type="date"
-            required
-            max={today()}
-            value={value.date}
-            onChange={(e) => set("date", e.target.value)}
-          />
-        </label>
-        <label>
-          <span className="entry-account-heading">
-            <span>{roles.account}</span>
-            {selectedAccount && <span className="entry-account-balance" role="status" aria-live="polite"
-              title={`${selectedAccount.name}当前余额`}>
-              余额 <motion.strong key={`${selectedAccount.id}-${selectedAccount.balance_cents}`} initial={{ opacity: 0.35 }} animate={{ opacity: 1 }} transition={{ duration: 0.35 }} className={selectedAccount.balance_cents < 0 ? "negative-balance" : undefined}>
-                ¥{money(selectedAccount.balance_cents)}
-              </motion.strong>
-            </span>}
-          </span>
-          <AccountSelect
-            aria-label={roles.account}
-            accounts={sourceOptions.accounts}
-            groups={sourceOptions.accountGroups}
-            value={value.account_id}
-            onChange={(e) => set("account_id", e.target.value)}
-          />
-        </label>
-        {roles.target && (
-          <label className="full">
-            {roles.target.label}
-            <AccountSelect required aria-label={roles.target.label}
-              accounts={entryAccountOptions(state, value, "to_account_id").accounts}
-              groups={sourceOptions.accountGroups}
-              value={value.to_account_id || ""} onChange={e => set("to_account_id", e.target.value)}
-              placeholder={`请选择${roles.target.label}`} />
-            <small>{roles.target.hint}</small>
-          </label>
-        )}
-        {roles.legacySettlement && <small>此历史记录保留原借款关联，避免重复调整余额。</small>}
-        {roles.reference && (
-          <label className="full">
-            关联原交易
-            <StyledSelect
-              required
-              value={value.reference_id || ""}
-              onChange={(e) => set("reference_id", e.target.value)}
-            >
-              <option value="">选择原始{kindLabel(roles.reference)}记录</option>
-              {referenceOptions({ ...value, reference_id: initial.reference_id }, entries)
-                .map((x) => (
-                  <option key={x.id} value={x.id}>
-                    {x.date} · {x.counterparty || x.category} · ¥{" "}
-                    {money(x.amount_cents)}
-                  </option>
-                ))}
-            </StyledSelect>
-            <small>退款在实际退款日抵扣原分类支出。</small>
-          </label>
-        )}
-        {roles.counterparty && (
-          <label className="full">
-            往来对象
-            <input
-              required
-              value={value.counterparty}
-              onChange={(e) => set("counterparty", e.target.value)}
-              placeholder="例如：张先生"
-            />
-          </label>
-        )}
-      </div>
-      {inline && amountField}
-      {inline && roles.category && favorites.some(p => options.includes(p)) && (
-        <div className="favorite-shortcuts" role="group" aria-label="常用分类">
-          <span className="favorite-caption">常用分类</span>
-          {favorites.filter(p => options.includes(p)).slice(0, 9).map(path => (
-            <button type="button" key={path} title={path} aria-pressed={value.category === path}
-              className={value.category === path ? "selected" : ""}
-              onClick={() => {set("category", path); amountRef.current?.focus();}}>
-              {path.includes("/") ? categoryLeaf(path) : path}
-            </button>
-          ))}
-        </div>
-      )}
-      {recovering && <label>备注<input value={value.memo} onChange={event => set("memo", event.target.value)} /></label>}
-      {recovering && <label>商家<input value={value.merchant} onChange={event => set("merchant", event.target.value)} /></label>}
-      {recoveryQueued && <EntryRecoveryComparison current={initial} queued={recoveryQueued}
-        value={{ ...value, amount_cents: recoveryAmount }}
-        accounts={accounts} entries={entries} onChoose={(key, source) => {
-          if (key === "amount_cents") setAmount(String(source.amount_cents / 100));
-          else set(key, source[key]);
-        }} />}
-      {error && (
-        <p role="alert" className="error">
-          {error}
-        </p>
-      )}
-      <div className="modal-footer">
-        <small>
-          {recovering && editing ? "保存后将用当前填写的内容更新服务器上的这笔流水。"
-            : inline ? "Enter 保存 · 连续记账" : "保存失败时，输入内容会保留。"}
-        </small>
-        {inline && <button type="button" className="icon-button" aria-label="刷新账本" title="刷新账本" onClick={onRefresh}><RefreshCw size={18} /></button>}
-        <button aria-label={busy ? "正在保存…" : saveLabel} title={busy ? "正在保存…" : saveLabel} className="primary" disabled={busy}>{busy ? "正在保存…" : saveLabel}</button>
-      </div>
-    </form>
-  );
-  return inline ? (
-    form
-  ) : (
-    <Modal title={recovering ? "修改后重新同步" : editing ? "编辑交易" : "记一笔"} onClose={onClose}>
-      {form}
-    </Modal>
-  );
-}
-function AccountDialog({
-  initial,
-  groups,
-  onClose,
-  onSave,
-}: {
-  initial: Account;
-  groups: import("./types").AccountGroup[];
-  onClose: () => void;
-  onSave: (value: Account) => Promise<void>;
-}) {
-  const [value, setValue] = useState(() => {
-    if (initial.id) return initial;
-    const group = groups.find(g => g.id === initial.group_id) ?? groups.find(g => g.kind === initial.kind) ?? groups[0];
-    return group ? {...initial,group_id:group.id,kind:group.kind} : initial;
-  }),
-    [amount, setAmount] = useState(String((initial.id ? initial.balance_cents : initial.opening_cents) / 100)),
-    [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
-  return (
-    <Modal title={initial.id ? "编辑账户" : "添加账户"} onClose={onClose}>
-      <form
-        onSubmit={async (e) => {
-          e.preventDefault();
-          if (!groups.length) return;
-          setBusy(true);
-          try {
-            await onSave(initial.id
-              ? { ...value, target_balance_cents: cents(amount), expected_balance_cents: initial.balance_cents }
-              : { ...value, opening_cents: cents(amount) });
-          } catch (e) {
-            setError((e as Error).message);
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        <label>
-          账户名称
-          <input
-            autoFocus
-            required
-            value={value.name}
-            onChange={(e) => setValue({ ...value, name: e.target.value })}
-            maxLength={60}
-            placeholder="例如：招商银行"
-          />
-        </label>
-        <label>
-          账户类型
-          <StyledSelect
-            value={value.group_id || value.kind}
-            onChange={(e) => {const group=groups.find(g=>g.id===e.target.value);if(group)setValue({ ...value, group_id:group.id, kind:group.kind });}}
-          >
-            {groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
-          </StyledSelect>
-        </label>
-        <label>
-          {initial.id ? "当前余额（元）" : "初始余额（元）"}
-          <input
-            required
-            inputMode="decimal"
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-          />
-          <small>
-            填写账户实际余额，信用卡欠款填负数。修改后自动记录差额，不计入收入或支出。
-          </small>
-        </label>
-        {error && (
-          <p className="error" role="alert">
-            {error}
-          </p>
-        )}
-        {!groups.length && <p role="alert" className="error">请先在设置的账户管理中添加账户类型。</p>}
-        <div className="modal-footer">
-          <small>余额调整不计入收支，按回车保存。</small>
-          <button aria-label="保存账户" title="保存账户" className="primary" disabled={busy || !groups.length}><Check size={18} aria-hidden="true" /></button>
-        </div>
-      </form>
-    </Modal>
-  );
-}
-
-type ImportInfo = {
-  id: string;
-  headers: string[];
-  mapping: Record<string, string>;
-  sample: string[][];
-  count: number;
-};
-type Preview = {
-  rows: {
-    row: number;
-    entry?: Entry;
-    account?: string;
-    duplicate: boolean;
-    error: string;
-  }[];
-  new_accounts: Record<string, string>;
-};
-function DataPage({
-  state,
-  onRefresh,
-  onError,
-  onNotice,
-}: {
-  state: State;
-  onRefresh: () => Promise<boolean>;
-  onError: (s: string) => void;
-  onNotice: (s: string) => void;
-}) {
-  const [upload, setUpload] = useState<ImportInfo | null>(null),
-    [preview, setPreview] = useState<Preview | null>(null),
-    [selected, setSelected] = useState<number[]>([]),
-    [busy, setBusy] = useState(false),
-    [file, setFile] = useState<File | null>(null);
-  async function action(fn: () => Promise<void>) {
-    setBusy(true);
-    onError("");
-    try {
-      await fn();
-    } catch (e) {
-      onError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  const fieldLabels: Record<string, string> = {
-    date: "日期 *",
-    kind: "收支类型 *",
-    amount: "金额 *",
-    account: "账户 *",
-    to_account: "转入账户",
-    category: "一级分类",
-    subcategory: "二级分类",
-    merchant: "商家",
-    memo: "备注",
-    currency: "币种",
-  };
-  return (
-    <>
-      <div className="two-columns">
-        <section className="panel data-card">
-          <span className="feature-icon">
-            <Download />
-          </span>
-          <h2>导出与备份</h2>
-          <p>
-            CSV
-            用于查看和分析；完整备份包含账户、流水、导入记录与账本密码的加密校验值。
-          </p>
-          <div className="button-row">
-            <a className="secondary" href="/api/export.csv">
-              <Download size={16} />
-              导出流水 CSV
-            </a>
-            <a className="primary" href="/api/backup">
-              <Database size={16} />
-              下载完整备份
-            </a>
-          </div>
-          <small>
-            最近服务端备份：{state.backup_date || "尚未生成"}
-            。请定期下载一份保存在其他设备。恢复需停止服务后执行恢复命令。
-          </small>
-        </section>
-        <section className="panel data-card">
-          <span className="feature-icon warm">
-            <ArrowLeftRight />
-          </span>
-          <h2>迁入历史账本</h2>
-          <p>
-            支持 CSV /
-            XLSX。先映射列、预览和排除重复，再确认导入。首版导入人民币收入、支出与转账。
-          </p>
-          <input
-            aria-label="选择历史账单文件"
-            type="file"
-            accept=".csv,.xlsx"
-            onChange={(e) => {
-              setFile(e.target.files?.[0] || null);
-              setUpload(null);
-              setPreview(null);
-            }}
-          />
-          <button aria-label={busy ? "正在处理…" : "读取文件"} title={busy ? "正在处理…" : "读取文件"}
-            className="secondary"
-            disabled={!file || busy}
-            onClick={() =>
-              action(async () => {
-                const form = new FormData();
-                form.append("file", file!);
-                setUpload(await api<ImportInfo>("/imports/upload", form));
-                setPreview(null);
-              })
-            }
-          ><FileUp size={18} aria-hidden="true" /></button>
-          <small>
-            每次最多 5 MB、10,000 行。旧版 XLS 请先另存为 XLSX 或 CSV。
-          </small>
-        </section>
-      </div>
-      {upload && (
-        <section className="panel">
-          <div className="panel-head">
-            <h2>1. 确认字段对应关系</h2>
-            <span className="muted">识别到 {upload.count} 行</span>
-          </div>
-          <div className="mapping-grid">
-            {Object.entries(fieldLabels).map(([key, label]) => (
-              <label key={key}>
-                {label}
-                <StyledSelect
-                  value={upload.mapping[key] || ""}
-                  onChange={(e) => {
-                    setUpload({
-                      ...upload,
-                      mapping: { ...upload.mapping, [key]: e.target.value },
-                    });
-                    setPreview(null);
-                  }}
-                >
-                  <option value="">不导入此列</option>
-                  {upload.headers.map((h) => (
-                    <option key={h} value={h}>
-                      {h}
-                    </option>
-                  ))}
-                </StyledSelect>
-              </label>
-            ))}
-          </div>
-          <div className="panel-actions">
-            <button aria-label="生成导入预览" title="生成导入预览"
-              className="primary"
-              disabled={
-                busy ||
-                ["date", "kind", "amount", "account"].some(
-                  (k) => !upload.mapping[k],
-                )
-              }
-              onClick={() =>
-                action(async () => {
-                  const p = await api<Preview>(
-                    `/imports/${upload.id}/preview`,
-                    { mapping: upload.mapping },
-                  );
-                  setPreview(p);
-                  setSelected(
-                    p.rows
-                      .filter((x) => !x.error && !x.duplicate)
-                      .map((x) => x.row),
-                  );
-                })
-              }
-            ><ScanEye size={18} aria-hidden="true" /></button>
-          </div>
-        </section>
-      )}
-      {preview && upload && (
-        <section className="panel">
-          <div className="panel-head">
-            <h2>2. 检查并确认导入</h2>
-            <strong>已选 {selected.length} 笔</strong>
-          </div>
-          <div className="import-summary">
-            重复 {preview.rows.filter((x) => x.duplicate).length} 笔 · 异常{" "}
-            {preview.rows.filter((x) => x.error).length}{" "}
-            笔。将按选中记录创建缺少的账户，期初余额为 0：
-            {Object.keys(preview.new_accounts).join("、") || "无"}
-            。同日同金额同内容的记录按疑似重复处理。
-          </div>
-          <div className="preview-table table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>选择</th>
-                  <th>原行号</th>
-                  <th>日期</th>
-                  <th>账户 / 分类</th>
-                  <th>金额</th>
-                  <th>检查结果</th>
-                </tr>
-              </thead>
-              <tbody>
-                {preview.rows.map((r) => (
-                  <tr key={r.row}>
-                    <td>
-                      <input
-                        aria-label={`导入第${r.row}行`}
-                        type="checkbox"
-                        disabled={!!r.error || r.duplicate}
-                        checked={selected.includes(r.row)}
-                        onChange={(e) =>
-                          setSelected(
-                            e.target.checked
-                              ? [...selected, r.row]
-                              : selected.filter((x) => x !== r.row),
-                          )
-                        }
-                      />
-                    </td>
-                    <td>{r.row}</td>
-                    <td>{r.entry?.date || "—"}</td>
-                    <td>
-                      {r.account} / {r.entry?.category}
-                    </td>
-                    <td>{r.entry ? money(r.entry.amount_cents) : "—"}</td>
-                    <td className={r.error ? "error" : "muted"}>
-                      {r.error || (r.duplicate ? "疑似重复，已跳过" : "可导入")}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <div className="panel-actions">
-            <button aria-label={`确认导入 ${selected.length} 笔`} title={`确认导入 ${selected.length} 笔`}
-              className="primary"
-              disabled={busy || !selected.length}
-              onClick={() =>
-                action(async () => {
-                  const result = await api<{ count: number }>(
-                    `/imports/${upload.id}/commit`,
-                    { rows: selected },
-                  );
-                  setUpload(null);
-                  setPreview(null);
-                  if (!await onRefresh()) return;
-                  onNotice(
-                    `成功导入 ${result.count} 笔。可在下方撤销整个批次。`,
-                  );
-                })
-              }
-            ><Import size={18} aria-hidden="true" /></button>
-          </div>
-        </section>
-      )}
-      <section className="panel">
-        <div className="panel-head">
-          <h2>导入记录</h2>
-          <span className="muted">撤销后流水进入回收站</span>
-        </div>
-        {state.imports.length ? (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>文件</th>
-                  <th>时间（UTC）</th>
-                  <th>状态</th>
-                  <th>操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {state.imports.map((x) => (
-                  <tr key={x.id}>
-                    <td>{x.name}</td>
-                    <td>{x.created_at}</td>
-                    <td>
-                      {
-                        {
-                          preview: "未导入",
-                          committed: "已导入",
-                          rolled_back: "已撤销",
-                        }[x.status]
-                      }
-                    </td>
-                    <td>
-                      {x.status === "committed" && (
-                        <button aria-label="撤销此批次" title="撤销此批次"
-                          className="text-button"
-                          disabled={busy}
-                          onClick={() =>
-                            action(async () => {
-                              await api(`/imports/${x.id}/rollback`, {});
-                              if (!await onRefresh()) return;
-                              onNotice("该批次已撤销；已创建的账户保留。");
-                            })
-                          }
-                        ><Undo2 size={18} aria-hidden="true" /></button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <Empty text="尚无历史账单导入记录" />
-        )}
-      </section>
-    </>
-  );
-}
-
 createRoot(document.getElementById("root")!).render(
   <MotionConfig reducedMotion="user">
     <ControlTheme><App /></ControlTheme>

@@ -38,10 +38,8 @@ export function prepareEntryRecovery(target: BlockedMutation, snapshot: State, d
 }
 
 export function entryRecoveryChange(initial: Entry, editing: boolean, value: Entry) {
-  // The editable fields below are also the fields displayed in the comparison.
-  const { date, kind, amount_cents, account_id, to_account_id, category, merchant, memo, counterparty, reference_id } = value;
-  const body = { id: initial.id, version: initial.version,
-    date, kind, amount_cents, account_id, to_account_id, category, merchant, memo, counterparty, reference_id };
+  const fields = Object.fromEntries(entryKeys.map(key => [key, value[key]])) as Pick<Entry, EntryField>;
+  const body = { id: initial.id, version: initial.version, ...fields };
   return editing ? entryUpdate(body) : entryCreate(body);
 }
 
