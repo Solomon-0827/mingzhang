@@ -18,6 +18,7 @@ export type QueueAction =
 export type LedgerEpoch = { ledger_epoch: string };
 export type SyncSnapshot = LedgerEpoch & { snapshot: State; committed: string[]; revision: number };
 export type ReceiptStatus = LedgerEpoch & { committed: boolean; result: unknown };
+export type SyncQueue = ReturnType<typeof createSyncQueue>;
 type FlushResult = "idle" | "synced" | "blocked" | "retryable" | "unauthorized" | "changed" | "in-flight" |
   "already-synced" | "discarded-elsewhere" | "cancelled" | "no-snapshot" | "receipt-unavailable" | "storage-full" |
   { wait: "retry" | "sending"; until: number };
