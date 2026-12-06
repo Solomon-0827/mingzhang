@@ -4,6 +4,10 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from uuid import uuid4
 
+from backend.account_kinds import ACCOUNT_KINDS
+
+ACCOUNT_GROUP_ID_SQL = "COALESCE(group_id,kind)"
+
 
 def db_path():
     return Path(os.environ.get("LEDGER_DB", "data/ledger.sqlite3"))
@@ -65,8 +69,7 @@ def initialize():
         columns = {r[1] for r in db.execute("PRAGMA table_info(accounts)")}
         if "group_id" not in columns:
             db.execute("ALTER TABLE accounts ADD COLUMN group_id TEXT")
-        for kind, name in [("bank", "银行卡"), ("wallet", "电子钱包"), ("cash", "现金"),
-                           ("credit", "信用卡"), ("receivable", "债权"), ("liability", "负债")]:
+        for kind, name in ACCOUNT_KINDS.items():
             db.execute("INSERT OR IGNORE INTO account_groups(id,name,kind) VALUES (?,?,?)", (kind, name, kind))
 
 

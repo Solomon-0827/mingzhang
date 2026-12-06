@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field, field_validator
 
 from backend.categories import catalog
+from backend.db import ACCOUNT_GROUP_ID_SQL
 from backend.entry_kinds import ENTRY_KINDS, EntryKind
 
 
@@ -228,7 +229,9 @@ def snapshot(db):
         "SELECT *,rowid AS sort_order FROM entries ORDER BY date DESC,created_at DESC,rowid DESC"
     )]
     groups = [dict(g) for g in db.execute(
-        "SELECT * FROM account_groups WHERE deleted=0 OR id IN (SELECT COALESCE(group_id,kind) FROM accounts) ORDER BY rowid")]
+        "SELECT * FROM account_groups WHERE deleted=0 "
+        f"OR id IN (SELECT {ACCOUNT_GROUP_ID_SQL} FROM accounts) ORDER BY rowid"
+    )]
     group_ranks = {gid: i for i, gid in enumerate(ordering.get("account_groups", []))}
     groups.sort(key=lambda g: group_ranks.get(g["id"], len(group_ranks)))
     return dict(
