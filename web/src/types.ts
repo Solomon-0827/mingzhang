@@ -142,12 +142,22 @@ function connectionFailure(error: unknown) {
 
 export const requestDeadlineMs = 45_000;
 
+let unauthorizedHandler: (() => void) | undefined;
+
+export function setUnauthorizedHandler(handler: () => void) {
+  unauthorizedHandler = handler;
+  return () => {
+    if (unauthorizedHandler === handler) unauthorizedHandler = undefined;
+  };
+}
+
 export async function api<T>(
   path: string,
   body?: unknown,
   method?: string,
   mutationId?: string,
 ): Promise<T> {
+  const onUnauthorized = unauthorizedHandler;
   const response = await fetch("/api" + path, {
     method: method || (body === undefined ? "GET" : "POST"),
     credentials: "same-origin",
@@ -164,8 +174,14 @@ export async function api<T>(
           : JSON.stringify(body),
   }).catch((error: unknown) => { throw connectionFailure(error); });
   if (!response.ok) {
-    if (response.status === 401)
-      throw new RequestError("unauthorized", "请重新登录", response.status);
+    if (response.status === 401) {
+      if (path === "/login") {
+        const failure = await response.json().catch(() => undefined);
+        throw new RequestError("unauthorized", typeof failure?.detail === "string" ? failure.detail : "请重新登录", 401);
+      }
+      if (onUnauthorized === unauthorizedHandler) onUnauthorized?.();
+      throw new RequestError("unauthorized", "请重新登录", 401);
+    }
     const failure = await response.json().catch(() => undefined);
     const detail = failure?.detail;
     const status = response.status;
