@@ -1,7 +1,7 @@
 # 自动部署
 
 GitHub Actions 在 PR 中运行 Ruff、后端测试和前端构建。只有提交进入当前默认分支
-`feat/first-release` 后才部署；也可从 Actions 手动重跑该分支。更换默认分支时需同时修改
+`main` 后才部署；也可从 Actions 手动重跑该分支。更换默认分支时需同时修改
 workflow 的触发条件、部署条件与最新提交检查。
 
 ## 一次性配置

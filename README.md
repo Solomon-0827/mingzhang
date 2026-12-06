@@ -129,7 +129,7 @@ LEDGER_DB=data/ledger.sqlite3 uv run python -m scripts.import-sui /path/to/myMon
 ## 自动部署
 
 自动部署配置与服务器升级/回退说明见 [deploy/AUTOMATION.md](deploy/AUTOMATION.md)。
-PR 运行验证，合并到 `feat/first-release` 后构建部署包，使用 production secrets 连接服务器。
+PR 运行验证，合并到 `main` 后构建部署包，使用 production secrets 连接服务器。
 首次启用需要先配置服务器访问凭据；未配置时不会执行成功的云端更新。
 
 
