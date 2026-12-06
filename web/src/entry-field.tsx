@@ -2,7 +2,8 @@ import { Check, PencilLine, X } from "lucide-react";
 import { createPortal } from "react-dom";
 import { useState } from "react";
 import { Popover } from "antd";
-import { Entry, State, cents, money, today } from "./types";
+import { Entry, State, money, today } from "./types";
+import { submitDraft } from "./entry-draft";
 import { AccountSelect, StyledDate, StyledSelect, CategorySelect } from "./controls";
 import { categoryOptions, changeEntryKind, entryAccountOptions, entryError, entryRoles, kindOptions,
   referenceOptions, type Kind } from "./entry-kinds";
@@ -50,10 +51,9 @@ export function EntryField({
     setBusy(true);
     setError("");
     try {
-      const value = { ...next, amount_cents: field === "amount_cents" ? cents(amount) : next.amount_cents };
-      const reason = entryError(value, state);
-      if (reason) throw new Error(reason);
-      await onSave(value);
+      const result = submitDraft({ draft: next, amountText: field === "amount_cents" ? amount : undefined, state, mode: "edit" });
+      if ("error" in result) throw new Error(result.error);
+      await onSave(result.entry);
       setOpen(false);
     } catch (error) {
       setError((error as Error).message);

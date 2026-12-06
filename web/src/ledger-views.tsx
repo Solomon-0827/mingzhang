@@ -11,12 +11,12 @@ import {
   ordered,
   orderedAccountOptions,
   today,
-  cents,
 } from "./types";
+import { submitBulkDrafts } from "./entry-draft";
 import { EntryField } from "./entry-field";
 import { AccountSelect, CategorySelect, StyledSelect, StyledDate, CategoryMultiSelect } from "./controls";
 import { accountFlows, accountReconciliation, balanceTotal, entryMovement, periodTotals, type ReconciliationDay } from "./ledger-projection";
-import { bulkCategoryOptions, entryAccountOptions, kindLabel, kindRule, validateEntries } from "./entry-kinds";
+import { bulkCategoryOptions, entryAccountOptions, kindLabel, kindRule } from "./entry-kinds";
 
 function Sum({ entries }: { entries: Entry[] }) {
   const total = periodTotals(entries);
@@ -447,16 +447,15 @@ function BulkEntryDialog({entries,state,onClose,onSave}:{entries:Entry[];state:S
     try {
       if (fields.category && !categories.includes(category))
         throw new Error("请选择适用于所选账目的分类");
-      const updates = entries.map(entry => ({
+      const drafts = entries.map(entry => ({
         ...entry,
         category: fields.category ? category : entry.category,
-        amount_cents: fields.amount ? cents(amount) : entry.amount_cents,
         account_id: fields.account ? account : entry.account_id,
         date: fields.date ? date : entry.date,
       }));
-      const reason = validateEntries(updates, state);
-      if (reason) throw new Error(reason);
-      await onSave(updates);
+      const result = submitBulkDrafts(drafts, fields.amount ? amount : undefined, state);
+      if ("error" in result) throw new Error(result.error);
+      await onSave(result.entries);
     } catch(reason){setError((reason as Error).message);} finally{setBusy(false);}
   };
   return <LedgerDialog title="批量修改账目" description={`已选择 ${entries.length} 笔，只修改勾选的字段`}
