@@ -9,8 +9,14 @@ PASSWORD = "test-only-password-123"
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("LEDGER_DB", str(tmp_path / "ledger.sqlite3"))
+def ledger_path(tmp_path, monkeypatch):
+    path = tmp_path / "ledger.sqlite3"
+    monkeypatch.setenv("LEDGER_DB", str(path))
+    return path
+
+
+@pytest.fixture
+def client(ledger_path, tmp_path, monkeypatch):
     import backend.main as main
 
     monkeypatch.setattr(main, "BACKUP_DIR", tmp_path / "backups")
