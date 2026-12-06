@@ -44,7 +44,10 @@ import { BookList, AccountWorkspace } from "./ledger-views";
 import "./style.css";
 import "./paper-theme.css";
 import { OrderSettings } from "./order-settings";
-import type { OfflineMutation } from "./offline-mutations";
+import {
+  accountCreate, accountDelete, accountGroupCreate, accountGroupDelete, accountGroupRename, accountUpdate,
+  categoryChange, entryCreate, entryDelete, entryRestore, entryUpdate, mutationTarget, orderUpdate, type NewMutation,
+} from "./mutations";
 import { createSyncQueue, type BlockedMutation, type LedgerEpoch, type QueueAction, type ReceiptStatus, type SyncSnapshot } from "./sync-queue";
 import { isQueueStorageKey, queueSignalKey } from "./mutation-store";
 import { BlockedSyncDetails, EntryRecoveryComparison, describeBlocked, entryRecoveryChange, prepareEntryRecovery, rebaseChange, recoverySettings } from "./blocked-sync";
@@ -480,19 +483,18 @@ function App() {
     return cancelPendingRetry;
   }, [logged, cancelPendingRetry]);
 
-  async function queueMutation(value: Omit<OfflineMutation, "id" | "createdAt">) {
+  async function queueMutation(value: NewMutation) {
     await syncQueue.enqueue(value);
     setError("");
     void flushPendingMutations().catch(e => setError(e.message));
   }
-  async function queueMutations(values: Omit<OfflineMutation, "id" | "createdAt">[]) {
+  async function queueMutations(values: NewMutation[]) {
     await syncQueue.enqueueMany(values);
     setError("");
     void flushPendingMutations().catch(e => setError(e.message));
   }
   async function saveEntry(value: Entry, editing = false) {
-    await queueMutation({ type: editing ? "entry.update" : "entry.create", path: editing ? `/entries/${value.id}` : "/entries",
-      method: editing ? "PUT" : "POST", body: value as unknown as Record<string, unknown> });
+    await queueMutation(editing ? entryUpdate(value) : entryCreate(value));
   }
   async function openBlockedEditor(target: BlockedMutation) {
     const epoch = loginEpoch.current;
@@ -516,7 +518,7 @@ function App() {
     setShowBlocked(false);
     navigate("settings");
     if (target.type === "account.update") {
-      const account = snapshot.accounts.find(value => value.id === target.path.split("/")[2]);
+      const account = snapshot.accounts.find(value => value.id === mutationTarget(target));
       if (account) setAccountEditor(account);
     }
   }
@@ -1214,19 +1216,14 @@ function App() {
               await saveEntry(entry, true);
             }}
             onBulkSave={async entries => {
-              await queueMutations(entries.map(entry => ({
-                type: "entry.update" as const,
-                path: `/entries/${entry.id}`,
-                method: "PUT" as const,
-                body: entry as unknown as Record<string, unknown>,
-              })));
+              await queueMutations(entries.map(entryUpdate));
             }}
             onEdit={(entry) => {
               setEditor({ ...entry });
               setEditorMode("edit");
             }}
             onDelete={(entry) => {
-              void queueMutation({type:"entry.delete",path:`/entries/${entry.id}/delete`,method:"POST",body:{version:entry.version}}).catch(e => setError(e.message));
+              void queueMutation(entryDelete(entry)).catch(e => setError(e.message));
             }}
           />
         )}
@@ -1356,7 +1353,7 @@ function App() {
                                 {page === "transactions" && trash ? (
                                   <button aria-label="恢复交易" title="恢复交易"
                                     onClick={() =>
-                                      void queueMutation({type:"entry.restore",path:`/entries/${x.id}/restore`,method:"POST",body:{version:x.version}}).catch(e => setError(e.message))
+                                      void queueMutation(entryRestore(x)).catch(e => setError(e.message))
                                     }
                                   ><RotateCcw size={18} aria-hidden="true" /></button>
                                 ) : (
@@ -1384,7 +1381,7 @@ function App() {
                                     <button
                                       aria-label="删除交易" title="删除交易"
                                       onClick={() =>
-                                        void queueMutation({type:"entry.delete",path:`/entries/${x.id}/delete`,method:"POST",body:{version:x.version}}).catch(e => setError(e.message))
+                                        void queueMutation(entryDelete(x)).catch(e => setError(e.message))
                                       }
                                     >
                                       <Trash2 size={14} />
@@ -1458,16 +1455,16 @@ function App() {
         {page === "settings" && state && <OrderSettings
           key={latestSettings?.id ?? "settings"} initialSection={latestSettings?.section}
           state={(latestSettings && serverSnapshot) || state} defaults={defaultCategories}
-          onCategoryChange={async value => { await queueMutation({type:"category.change",path:"/categories",method:"POST",body:value as unknown as Record<string,unknown>}); }}
+          onCategoryChange={value => queueMutation(categoryChange(value))}
           onPasswordChanged={() => { resetHistory(); closeSession(); setPassword(""); setPage("entry"); setNotice("密码已修改，请使用新密码登录。"); }}
           onEditAccount={setAccountEditor}
-          onRenameAccountGroup={async (id,name,expected_name) => {await queueMutation({type:"account-group.rename",path:`/account-groups/${id}`,method:"PUT",body:{name,expected_name}});}}
+          onRenameAccountGroup={(id, name, expectedName) => queueMutation(accountGroupRename(id, name, expectedName))}
           onAccountGroupChange={async (id, value) => {
-            if (id) await queueMutation({type:"account-group.delete",path:`/account-groups/${id}/delete`,method:"POST",body:{}});
-            else { const group={...value!,id:crypto.randomUUID()}; await queueMutation({type:"account-group.create",path:"/account-groups",method:"POST",body:group}); }
+            if (id) await queueMutation(accountGroupDelete(id));
+            else await queueMutation(accountGroupCreate({ ...value!, id: crypto.randomUUID() }));
           }}
-          onDeleteAccount={async account => { await queueMutation({type:"account.delete",path:`/accounts/${account.id}/delete`,method:"POST",body:{version:account.version}}); }}
-          onSave={async value => { await queueMutation({type:"order.update",path:"/display-order",method:"PUT",body:value as unknown as Record<string,unknown>}); }} />}
+          onDeleteAccount={account => queueMutation(accountDelete(account))}
+          onSave={value => queueMutation(orderUpdate(value))} />}
         {page === "data" && state && (
           <DataPage
             state={state}
@@ -1525,8 +1522,7 @@ function App() {
               ...(value.target_balance_cents !== undefined && value.target_balance_cents !== value.expected_balance_cents
                 ? {adjustment_id: crypto.randomUUID()} : {}),
             };
-            await queueMutation({type:creating?"account.create":"account.update",path:creating?"/accounts":`/accounts/${account.id}`,
-              method:creating?"POST":"PUT",body:account as unknown as Record<string,unknown>});
+            await queueMutation(creating ? accountCreate(account) : accountUpdate(account));
             setAccountEditor(null);
           }}
         />

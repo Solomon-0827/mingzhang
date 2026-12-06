@@ -143,7 +143,8 @@ export function referenceOptions(entry: Entry, entries: readonly Entry[]) {
     original.kind === reference && (original.remaining_cents > 0 || original.id === entry.reference_id));
 }
 
-export function entryDetails(entry: Entry, target?: Account, original?: Entry) {
+export function entryDetails(entry: Pick<Entry, "kind" | "category" | "counterparty">, target?: Account,
+  original?: Pick<Entry, "kind" | "category" | "counterparty" | "deleted">) {
   const rule = kindRule(entry.kind);
   if (rule?.target?.kind && target) return { category: "", counterparty: target.name };
   if (rule?.reference && original && !original.deleted && original.kind === rule.reference)

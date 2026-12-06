@@ -1,6 +1,7 @@
 import { kindLabel } from "./entry-kinds";
 import { useState } from "react";
 import { applyMutation, type OfflineMutation } from "./offline-mutations";
+import { categoryChange, entryCreate, entryUpdate, mutationTarget, type MutationBodies } from "./mutations";
 import type { BlockedMutation } from "./sync-queue";
 import { ordered, money, type Entry, type State } from "./types";
 
@@ -26,8 +27,9 @@ type EntryField = keyof typeof entryFields;
 const entryKeys = Object.keys(entryFields) as EntryField[];
 
 export function prepareEntryRecovery(target: BlockedMutation, snapshot: State, defaults: Entry) {
-  const queued = { ...defaults, ...target.body } as Entry;
-  const id = target.type === "entry.update" ? target.path.split("/")[2] : queued.id;
+  const queued = target.type === "entry.create" || target.type === "entry.update"
+    ? { ...defaults, ...target.body } : defaults;
+  const id = target.type === "entry.update" ? mutationTarget(target) : queued.id;
   const current = snapshot.entries.find(entry => entry.id === id);
   if (current?.deleted || (!current && target.type === "entry.update")) {
     throw new Error("服务器上的这笔流水已不存在，无法编辑。你仍可复制内容或放弃这条修改。");
@@ -37,11 +39,10 @@ export function prepareEntryRecovery(target: BlockedMutation, snapshot: State, d
 
 export function entryRecoveryChange(initial: Entry, editing: boolean, value: Entry) {
   // The editable fields below are also the fields displayed in the comparison.
+  const { date, kind, amount_cents, account_id, to_account_id, category, merchant, memo, counterparty, reference_id } = value;
   const body = { id: initial.id, version: initial.version,
-    ...Object.fromEntries(entryKeys.map(key => [key, value[key]])) };
-  return editing
-    ? { type: "entry.update", path: `/entries/${initial.id}`, method: "PUT", body } as const
-    : { type: "entry.create", path: "/entries", method: "POST", body } as const;
+    date, kind, amount_cents, account_id, to_account_id, category, merchant, memo, counterparty, reference_id };
+  return editing ? entryUpdate(body) : entryCreate(body);
 }
 
 export function canRebase(item: OfflineMutation, state: State | null) {
@@ -61,9 +62,8 @@ export function canRebase(item: OfflineMutation, state: State | null) {
 }
 
 export function rebaseChange(item: OfflineMutation, snapshot: State) {
-  if (!canRebase(item, snapshot)) throw new Error("最新分类与这条修改冲突，请在设置中重新操作。");
-  const { type, path, method, body } = item;
-  return { type, path, method, body: { ...body, version: snapshot.category_catalog!.version } };
+  if (item.type !== "category.change" || !canRebase(item, snapshot)) throw new Error("最新分类与这条修改冲突，请在设置中重新操作。");
+  return categoryChange({ ...item.body, version: snapshot.category_catalog!.version });
 }
 
 export function recoverySettings(item: OfflineMutation) {
@@ -72,7 +72,7 @@ export function recoverySettings(item: OfflineMutation) {
   return null;
 }
 
-function entryFieldValue(key: EntryField, entry: Entry, accounts: State["accounts"], entries: Entry[]) {
+function entryFieldValue(key: EntryField, entry: Pick<Entry, EntryField>, accounts: State["accounts"], entries: Entry[]) {
   const value = entry[key];
   if (key === "kind") return kindLabel(entry.kind);
   if (key === "amount_cents") return `¥${money(entry.amount_cents)}`;
@@ -115,7 +115,7 @@ export function EntryRecoveryComparison({ current, queued, value, accounts, entr
   );
 }
 
-function describeOrder(item: OfflineMutation, state: State | null, field: (label: string, value: string) => void) {
+function describeOrder(item: Extract<OfflineMutation, { type: "order.update" }>, state: State | null, field: (label: string, value: string) => void) {
   const next = state ? applyMutation(state, item) : null;
   const quote = (value: string) => `「${value}」`;
   const list = (values: string[]) => values.map(quote).join("、") || "无";
@@ -128,7 +128,8 @@ function describeOrder(item: OfflineMutation, state: State | null, field: (label
       name: (id: string) => state?.account_groups.find(g => g.id === id)?.name ?? id },
     { label: "分类顺序", key: "categories", read: categoryNames, name: (path: string) => path },
     { label: "常用分类", key: "favorites", read: (value: State) => value.ordering?.favorites ?? [], name: (path: string) => path },
-  ];
+  ] satisfies { label: string; key: Exclude<keyof MutationBodies["order.update"], "version">;
+    read: (value: State) => string[]; name: (id: string) => string }[];
   for (const { label, key, read, name } of scopes) {
     const queued = item.body[key];
     if (!Array.isArray(queued)) continue;
@@ -152,19 +153,19 @@ export function describeBlocked(item: OfflineMutation, state: State | null) {
   const field = (label: string, value: unknown) => fields.push([label, String(value || "—")]);
   const amount = (value: unknown) => typeof value === "number" ? `¥${money(value)}` : undefined;
   const account = (id?: string | null) => state?.accounts.find(value => value.id === id)?.name || id;
-  const targetId = item.path.split("/")[2];
-  const body = item.body;
+  const targetId = mutationTarget(item);
+  const { type, body } = item;
   let title: string;
-  if (item.type === "category.change") {
+  if (type === "category.change") {
     const actions: Record<string, string> = { add: "新增", rename: "修改", delete: "删除", restore: "恢复" };
     title = (actions[String(body.action)] || "修改") + "分类";
     field("分类", body.path);
     if (body.name) field("新名称", body.name);
   } else {
-    title = titles[item.type];
-    if (item.type.startsWith("entry.")) {
-      const entry = (item.type === "entry.create" || item.type === "entry.update")
-        ? body as unknown as Entry
+    title = titles[type];
+    if (type === "entry.create" || type === "entry.update" || type === "entry.delete" || type === "entry.restore") {
+      const entry = (type === "entry.create" || type === "entry.update")
+        ? body
         : state?.entries.find(value => value.id === targetId);
       field("日期", entry?.date);
       field("类型", entry && (kindLabel(entry.kind) || entry.kind));
@@ -177,21 +178,26 @@ export function describeBlocked(item: OfflineMutation, state: State | null) {
       if (entry?.counterparty) field("往来对象", entry.counterparty);
       if (entry?.reference_id) field("关联原交易", entryFieldValue("reference_id", entry, state?.accounts ?? [], state?.entries ?? []));
       if (!entry) field("流水编号", targetId);
-    } else if (item.type.startsWith("account.")) {
+    } else if (type === "account.create" || type === "account.update") {
       const old = state?.accounts.find(value => value.id === targetId);
       field("账户", old && body.name && body.name !== old.name ? `${old.name} → ${body.name}` : body.name || account(targetId));
       if (body.group_id || body.kind) {
         const group = state?.account_groups.find(value => value.id === (body.group_id || body.kind));
         field("账户类型", group?.name ?? body.group_id ?? body.kind);
       }
-      if (body.target_balance_cents !== undefined) field("调整后余额", amount(body.target_balance_cents));
+      if (type === "account.update" && body.target_balance_cents !== undefined)
+        field("调整后余额", amount(body.target_balance_cents));
       else if (body.opening_cents !== undefined) field("期初余额", amount(body.opening_cents));
-    } else if (item.type.startsWith("account-group.")) {
+    } else if (type === "account.delete") {
+      field("账户", account(targetId));
+    } else if (type === "account-group.create" || type === "account-group.rename" || type === "account-group.delete") {
       const name = state?.account_groups.find(group => group.id === targetId)?.name;
-      field("账户类型", name || body.name || targetId);
-      if (name && body.name) field("新名称", body.name);
-      if (body.kind) field("账户性质", state?.account_groups.find(group => group.id === body.kind)?.name ?? body.kind);
-    } else if (item.type === "order.update") {
+      const queuedName = type === "account-group.delete" ? undefined : body.name;
+      field("账户类型", name || queuedName || targetId);
+      if (name && queuedName) field("新名称", queuedName);
+      if (type === "account-group.create" && body.kind)
+        field("账户性质", state?.account_groups.find(group => group.id === body.kind)?.name ?? body.kind);
+    } else if (type === "order.update") {
       describeOrder(item, state, field);
       if (!fields.length) field("显示顺序和常用分类", "与当前设置一致");
     }

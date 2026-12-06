@@ -87,7 +87,7 @@ it("keeps per-entry balances in server order after an offline date edit", () => 
   const state = { accounts: [wallet], entries: [newer, older] } as State;
   const moved = { ...older, date: "2026-11-02" };
   const updated = applyMutations(state, [{ id: "change-date", type: "entry.update", path: "/entries/older",
-    method: "PUT", body: moved as unknown as Record<string, unknown>, createdAt: Date.parse("2026-11-03T00:00:00Z") }]);
+    method: "PUT", body: moved, createdAt: Date.parse("2026-11-03T00:00:00Z") }]);
 
   const day = accountReconciliation(wallet, updated.entries)[0];
   expect(day.postings.map(posting => [posting.entry.id, posting.balance_cents])).toEqual([
