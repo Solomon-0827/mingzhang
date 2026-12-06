@@ -4,8 +4,9 @@ import json
 from pathlib import Path
 
 from backend.db import backup, connect, db_path, initialize
+from backend.imports import import_sui
 from backend.ledger import snapshot
-from backend.sui_import import import_sui, parse_sui
+from backend.sui_import import parse_sui
 
 parser = argparse.ArgumentParser()
 parser.add_argument("file", type=Path)

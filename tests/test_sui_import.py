@@ -3,11 +3,13 @@ from datetime import date
 import pytest
 
 from backend.db import connect
+from backend.imports import import_sui
 from backend.ledger import report, snapshot
-from backend.sui_import import import_sui, normalize
+from backend.sui_import import normalize
 
 
-def test_sui_preserves_identical_rows_and_adjustments_without_inflating_income(client, monkeypatch):
+@pytest.fixture
+def sui_records(monkeypatch):
     records = [
         normalize("收入", 2, {"收入账户": "银行", "金额": 100, "日期": "2025-01-01 12:00"}),
         normalize("支出", 2, {"支出账户": "银行", "金额": 10, "日期": "2025-01-02 12:00"}),
@@ -18,6 +20,10 @@ def test_sui_preserves_identical_rows_and_adjustments_without_inflating_income(c
         normalize("转账", 2, {"转出账户": "银行", "转入账户": "现金", "金额": 15, "日期": "2025-01-03"}),
     ]
     monkeypatch.setattr("backend.sui_import.parse_sui", lambda _: records)
+    return records
+
+
+def test_sui_preserves_identical_rows_and_adjustments_without_inflating_income(client, sui_records):
     with connect() as db:
         result = import_sui(db, b"synthetic", "test.xls", {"借款": "liability", "应收": "receivable"})
         state = snapshot(db)
