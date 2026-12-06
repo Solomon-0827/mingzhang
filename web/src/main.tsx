@@ -31,7 +31,6 @@ import {
   accountLabels,
   api,
   cents,
-  isUnauthorized,
   money,
   today,
 } from "./types";
@@ -46,29 +45,11 @@ import "./paper-theme.css";
 import { OrderSettings } from "./order-settings";
 import {
   accountCreate, accountDelete, accountGroupCreate, accountGroupDelete, accountGroupRename, accountUpdate,
-  categoryChange, entryCreate, entryDelete, entryRestore, entryUpdate, mutationTarget, orderUpdate, type NewMutation,
+  categoryChange, entryCreate, entryDelete, entryRestore, entryUpdate, mutationTarget, orderUpdate,
 } from "./mutations";
-import { createSyncQueue, type BlockedMutation, type LedgerEpoch, type QueueAction, type ReceiptStatus, type SyncSnapshot } from "./sync-queue";
-import { isQueueStorageKey, queueSignalKey } from "./mutation-store";
+import type { BlockedMutation } from "./sync-queue";
 import { BlockedSyncDetails, EntryRecoveryComparison, describeBlocked, entryRecoveryChange, prepareEntryRecovery, rebaseChange, recoverySettings } from "./blocked-sync";
-import { canOpenCachedLedgerBeforeAuthentication } from "./startup-policy";
-
-const queueChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("mingzhang.mutations") : null;
-const syncQueue = createSyncQueue({
-  storage: localStorage,
-  database: window.indexedDB,
-  locks: navigator.locks,
-  send: item => api<LedgerEpoch>(item.path, item.body, item.method, item.id),
-  fetchSnapshot: mutation_ids => api<SyncSnapshot>("/sync-state", { mutation_ids }),
-  fetchReceipt: id => api<ReceiptStatus>(`/mutation-receipts/${encodeURIComponent(id)}`),
-  cancelMutation: (id, ledger_epoch) => api<ReceiptStatus>(`/mutation-receipts/${encodeURIComponent(id)}/cancel`, { ledger_epoch }),
-  onStoredChange: snapshot => {
-    try {
-      if (queueChannel) queueChannel.postMessage(snapshot ?? null);
-      else localStorage.setItem(queueSignalKey, crypto.randomUUID());
-    } catch { /* Other tabs also read the queue on focus and refresh. */ }
-  },
-});
+import { useLedgerSession } from "./use-ledger-session";
 
 type DesktopUpdateState = {
   status: "idle" | "available" | "downloading" | "installing";
@@ -121,9 +102,6 @@ const newEntry = (account = ""): Entry => ({
   remaining_cents: 0,
 });
 function App() {
-  const [state, setState] = useState<State | null>(null),
-    [logged, setLogged] = useState(false),
-    [checked, setChecked] = useState(false);
   const [password, setPassword] = useState(""),
     [busy, setBusy] = useState(false);
   const { setError, setNotice, clearConnectionError, toast } = useFeedback();
@@ -148,14 +126,21 @@ function App() {
   const [editor, setEditor] = useState<Entry | null>(null),
     [editorMode, setEditorMode] = useState<"new" | "copy" | "edit">("new"),
     [accountEditor, setAccountEditor] = useState<Account | null>(null);
-  const [lastSync, setLastSync] = useState(""),
-    [online, setOnline] = useState(navigator.onLine);
-  const [queueView, setQueueView] = useState(syncQueue.view);
-  const { count: pendingCount, blocked, snapshot: serverSnapshot, storageError, statusUnsaved, memoryCount, fallback, headSending } = queueView;
   const [showBlocked, setShowBlocked] = useState(false);
   const [blockedEditor, setBlockedEditor] = useState<{ target: BlockedMutation } & ReturnType<typeof prepareEntryRecovery> | null>(null);
-  const loginEpoch = useRef(0);
   const [settingsRecovery, setSettingsRecovery] = useState<{ id: string; section: "accounts" | "categories" } | null>(null);
+  const { session, logged, checked, online, lastSync, queueView } = useLedgerSession({
+    report: { error: setError, notice: setNotice, clearConnectionError },
+    onSignedOut: () => {
+      setBlockedEditor(null);
+      setShowBlocked(false);
+      setSettingsRecovery(null);
+      setAccountEditor(null);
+    },
+  });
+  const { count: pendingCount, blocked, snapshot: serverSnapshot, storageError, statusUnsaved, memoryCount, fallback } = queueView;
+  const state = logged ? queueView.state : null;
+  const { enqueue: queueMutation, act, refresh, retryStorage: retryQueueStorage } = session;
   const latestSettings = settingsRecovery?.id === blocked?.id ? settingsRecovery : null;
   useEffect(() => { if (!pendingCount) setShowBlocked(false); }, [pendingCount]);
   useEffect(() => {
@@ -167,10 +152,6 @@ function App() {
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [memoryCount]);
-  const backgroundRefresh = useRef<number | null>(null);
-  const pendingFlush = useRef(0);
-  const pendingRetry = useRef<number | null>(null);
-  const retryDelay = useRef(5000);
   const backHistory = useRef<NavigationSnapshot[]>([]);
   const forwardHistory = useRef<NavigationSnapshot[]>([]);
   const pendingScrollRestore = useRef<number | null>(null);
@@ -258,128 +239,6 @@ function App() {
     const top = pendingScrollRestore.current;
     window.requestAnimationFrame(() => window.scrollTo({top,behavior:"auto"}));
   }, [page, report]);
-  const readQueue = useCallback(() => {
-    const view = syncQueue.view();
-    setQueueView(view);
-    setState(view.state);
-  }, []);
-  useEffect(() => syncQueue.subscribe(readQueue), [readQueue]);
-  const closeSession = useCallback(() => {
-    loginEpoch.current += 1;
-    setBlockedEditor(null);
-    setShowBlocked(false);
-    setSettingsRecovery(null);
-    setAccountEditor(null);
-    setLogged(false);
-    setState(null);
-  }, []);
-  const requireLogin = useCallback(() => {
-    closeSession();
-    setError("请重新登录");
-  }, [closeSession, setError]);
-  const refresh = useCallback(async (localFallback = false) => {
-    const epoch = loginEpoch.current;
-    try {
-      const result = await syncQueue.refresh({ localFallback });
-      if (epoch === loginEpoch.current) {
-        setLogged(true);
-        if (result.reconciled) {
-          clearConnectionError();
-          setLastSync(new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" }));
-        }
-      }
-      return result;
-    } catch (error) {
-      if (isUnauthorized(error) && epoch === loginEpoch.current) requireLogin();
-      throw error;
-    }
-  }, [requireLogin, clearConnectionError]);
-  const scheduleRefresh = useCallback(() => {
-    if (backgroundRefresh.current !== null)
-      window.clearTimeout(backgroundRefresh.current);
-    backgroundRefresh.current = window.setTimeout(() => {
-      backgroundRefresh.current = null;
-      refresh(true).catch((e) => setError(e.message));
-    }, 2000);
-  }, [refresh, setError]);
-  useEffect(() => () => {
-    if (backgroundRefresh.current !== null)
-      window.clearTimeout(backgroundRefresh.current);
-  }, []);
-  useEffect(() => {
-    let active = true;
-    const startLocalFirst = async () => {
-      try {
-        await syncQueue.load();
-        if (!active) return;
-        const canOpenLocal = canOpenCachedLedgerBeforeAuthentication(Boolean(window.mingzhangUpdate), Boolean(syncQueue.view().state));
-        if (canOpenLocal) {
-          readQueue();
-          setLogged(true);
-          setChecked(true);
-        }
-        await refresh(true);
-      } catch (e) {
-        if (!active) return;
-        if (isUnauthorized(e)) {
-          setError("");
-          return;
-        }
-        const canOpenLocal = canOpenCachedLedgerBeforeAuthentication(Boolean(window.mingzhangUpdate), Boolean(syncQueue.view().state));
-        if (canOpenLocal) {
-          readQueue();
-          setLogged(true);
-          setError("当前使用本机账本，恢复联网后会自动同步。");
-        } else {
-          setError((e as Error).message);
-        }
-      } finally {
-        if (active) setChecked(true);
-      }
-    };
-    void startLocalFirst();
-    return () => { active = false; };
-  }, [refresh, readQueue, setError]);
-  useEffect(() => {
-    if (!logged) return;
-    const timer = setInterval(() => refresh(true).catch((e) => setError(e.message)), 30000);
-    const focus = () => refresh(true).catch((e) => setError(e.message));
-    window.addEventListener("focus", focus);
-    return () => {
-      clearInterval(timer);
-      window.removeEventListener("focus", focus);
-    };
-  }, [logged, refresh, setError]);
-  useEffect(() => {
-    const load = (snapshot?: SyncSnapshot) => syncQueue.load(snapshot).catch(error => setError(error.message));
-    const storage = (event: StorageEvent) => {
-      if (event.storageArea === localStorage && isQueueStorageKey(event.key)) void load();
-    };
-    const receive = (event: MessageEvent<SyncSnapshot | null>) => { void load(event.data ?? undefined); };
-    const focus = () => { void load(); };
-    window.addEventListener("focus", focus);
-    window.addEventListener("storage", storage);
-    queueChannel?.addEventListener("message", receive);
-    return () => {
-      window.removeEventListener("focus", focus);
-      window.removeEventListener("storage", storage);
-      queueChannel?.removeEventListener("message", receive);
-    };
-  }, [setError]);
-  useEffect(() => {
-    const reconnect = () => {
-      readQueue();
-      setOnline(true);
-      refresh(true).catch(e => setError(e.message));
-    };
-    const disconnect = () => setOnline(false);
-    window.addEventListener("online", reconnect);
-    window.addEventListener("offline", disconnect);
-    return () => {
-      window.removeEventListener("online", reconnect);
-      window.removeEventListener("offline", disconnect);
-    };
-  }, [readQueue, refresh, setError]);
   useEffect(() => {
     const updater = window.mingzhangUpdate;
     if (!updater) return;
@@ -421,114 +280,30 @@ function App() {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [logged, openNew]);
-  const cancelPendingRetry = useCallback(() => {
-    if (pendingRetry.current !== null) window.clearTimeout(pendingRetry.current);
-    pendingRetry.current = null;
-  }, []);
-  const flushPendingMutations = useCallback(async function flush(action?: QueueAction) {
-    if (!action && (!logged || !navigator.onLine || pendingFlush.current || pendingRetry.current !== null)) return;
-    if (action) cancelPendingRetry();
-    pendingFlush.current += 1;
-    const epoch = loginEpoch.current;
-    let checkTail = false;
-    try {
-      const result = await syncQueue.flush(action, () => navigator.onLine && epoch === loginEpoch.current);
-      if (epoch !== loginEpoch.current) return;
-      checkTail = result === "idle" || result === "synced" || result === "changed" ||
-        result === "already-synced" || result === "discarded-elsewhere" || result === "cancelled";
-      if (result === "in-flight") throw new Error("这条修改正在同步，请等本次同步结束。");
-      if (result === "no-snapshot") throw new Error("联网后才能放弃这条修改");
-      if (result === "receipt-unavailable") throw new Error("暂时无法核对同步状态，请刷新后重试。");
-      if (result === "already-synced") setNotice("这条修改已同步到服务器。");
-      if (result === "discarded-elsewhere") setNotice("这条修改已在其他窗口放弃。");
-      if (result === "changed" && action) throw new Error("这条修改已在其他窗口处理，请查看当前待处理内容。");
-      if (result === "retryable" || typeof result === "object") {
-        const needsManualRetry = Boolean(syncQueue.blocked());
-        const wait = typeof result === "object" ? result : null;
-        if (wait?.wait !== "sending")
-          setError(needsManualRetry ? "暂时无法同步，修改仍在本机，请稍后重试。" : "暂时无法同步，稍后会自动重试。");
-        if (!needsManualRetry || (!action && wait?.wait === "sending")) {
-          cancelPendingRetry();
-          const delay = wait ? Math.max(0, wait.until - Date.now()) : retryDelay.current;
-          pendingRetry.current = window.setTimeout(() => {
-            pendingRetry.current = null;
-            if (epoch === loginEpoch.current) void flush().catch(e => setError(e.message));
-          }, Math.min(delay, 2_147_483_647));
-          if (!wait) retryDelay.current = Math.min(retryDelay.current * 2, 60000);
-        }
-      } else {
-        retryDelay.current = 5000;
-        if (result === "unauthorized") requireLogin();
-        if (result === "synced" || result === "discarded-elsewhere" || action?.kind === "discard") scheduleRefresh();
-        if (result === "synced") clearConnectionError();
-      }
-    } finally {
-      pendingFlush.current -= 1;
-      if (checkTail && navigator.onLine && syncQueue.hasReadyHead())
-        void flush().catch(e => setError(e.message));
-    }
-  }, [logged, cancelPendingRetry, requireLogin, clearConnectionError, scheduleRefresh, setError, setNotice]);
-  useEffect(() => {
-    if (!logged || !online) return;
-    cancelPendingRetry();
-    void flushPendingMutations().catch(e => setError(e.message));
-  }, [logged, online, cancelPendingRetry, flushPendingMutations, setError]);
-  useEffect(() => {
-    if (!logged || !online || !pendingCount || !syncQueue.hasReadyHead()) return;
-    if (blocked && !headSending) cancelPendingRetry();
-    void flushPendingMutations().catch(e => setError(e.message));
-  }, [logged, online, blocked?.id, headSending, pendingCount, cancelPendingRetry, flushPendingMutations, setError]);
-  useEffect(() => {
-    if (!logged) cancelPendingRetry();
-    return cancelPendingRetry;
-  }, [logged, cancelPendingRetry]);
-
-  async function queueMutation(value: NewMutation) {
-    await syncQueue.enqueue(value);
-    setError("");
-    void flushPendingMutations().catch(e => setError(e.message));
-  }
-  async function queueMutations(values: NewMutation[]) {
-    await syncQueue.enqueueMany(values);
-    setError("");
-    void flushPendingMutations().catch(e => setError(e.message));
-  }
   async function saveEntry(value: Entry, editing = false) {
     await queueMutation(editing ? entryUpdate(value) : entryCreate(value));
   }
-  async function openBlockedEditor(target: BlockedMutation) {
-    const epoch = loginEpoch.current;
-    const { snapshot } = await refresh();
-    if (epoch === loginEpoch.current)
+  function openBlockedEditor(target: BlockedMutation) {
+    return session.withFreshSnapshot(snapshot => {
       setBlockedEditor({ target, ...prepareEntryRecovery(target, snapshot, newEntry()) });
+    });
   }
-  async function rebaseBlocked(target: BlockedMutation) {
-    const epoch = loginEpoch.current;
-    const { snapshot } = await refresh();
-    if (epoch === loginEpoch.current)
-      await flushPendingMutations({ kind: "edit", target, change: rebaseChange(target, snapshot) });
+  function rebaseBlocked(target: BlockedMutation) {
+    return session.withFreshSnapshot(snapshot => act({ kind: "edit", target, change: rebaseChange(target, snapshot) }));
   }
   async function openLatestSettings(target: BlockedMutation) {
     const section = recoverySettings(target);
     if (!section) return;
-    const epoch = loginEpoch.current;
-    const { snapshot } = await refresh();
-    if (epoch !== loginEpoch.current || syncQueue.blocked()?.id !== target.id) return;
-    setSettingsRecovery({ id: target.id, section });
-    setShowBlocked(false);
-    navigate("settings");
-    if (target.type === "account.update") {
-      const account = snapshot.accounts.find(value => value.id === mutationTarget(target));
-      if (account) setAccountEditor(account);
-    }
-  }
-  async function retryQueueStorage() {
-    try {
-      await syncQueue.retryStorage();
-      await flushPendingMutations();
-    } catch (error) {
-      setError((error as Error).message);
-    }
+    await session.withFreshSnapshot(snapshot => {
+      if (session.status().queueView.blocked?.id !== target.id) return;
+      setSettingsRecovery({ id: target.id, section });
+      setShowBlocked(false);
+      navigate("settings");
+      if (target.type === "account.update") {
+        const account = snapshot.accounts.find(value => value.id === mutationTarget(target));
+        if (account) setAccountEditor(account);
+      }
+    });
   }
   const entries =
     page === "entry" || page === "overview"
@@ -595,11 +370,11 @@ function App() {
   const queuePanel = showBlocked && pendingCount > 0 && !blockedEditor && (
     <Modal title={blocked ? "处理未同步的修改" : "等待同步的修改"} onClose={() => setShowBlocked(false)}>
       <BlockedSyncDetails key={queueHead.id} item={queueHead} state={serverSnapshot} waiting={pendingCount - 1}
-        onRetry={() => flushPendingMutations({ kind: "retry", target: queueHead })}
+        onRetry={() => act({ kind: "retry", target: queueHead })}
         onEdit={blocked ? () => openBlockedEditor(blocked) : undefined}
         onRebase={blocked ? () => rebaseBlocked(blocked) : undefined}
         onOpenSettings={blocked ? () => openLatestSettings(blocked) : undefined}
-        onDiscard={confirm => flushPendingMutations({ kind: "discard", target: queueHead, confirm })} />
+        onDiscard={confirm => act({ kind: "discard", target: queueHead, confirm })} />
       {!blocked && pendingCount > 1 && <ol>{queueView.items.slice(1).map(item =>
         <li key={item.id}>{describeBlocked(item, null).title}</li>)}</ol>}
     </Modal>
@@ -639,14 +414,8 @@ function App() {
           onSubmit={async (e) => {
             e.preventDefault();
             setBusy(true);
-            setError("");
             try {
-              await api("/login", { password });
-              loginEpoch.current += 1;
-              await refresh();
-              setPassword("");
-            } catch (e) {
-              setError((e as Error).message);
+              if (await session.signIn(password)) setPassword("");
             } finally {
               setBusy(false);
             }
@@ -764,10 +533,9 @@ function App() {
           )}
           <button aria-label="退出账本" title="退出账本"
             onClick={() => {
-              api("/logout", {}).then(() => {
-                resetHistory();
-                closeSession();
-              });
+              void session.signOut().then(signedOut => {
+                if (signedOut) resetHistory();
+              }).catch(() => undefined);
             }}
           ><LogOut size={18} aria-hidden="true" /></button>
           <small>明账 v0.1 · 让每一笔都有来处</small>
@@ -819,7 +587,7 @@ function App() {
             {state.accounts.length ? (
               <EntryDialog
                 inline
-                onRefresh={() => refresh().then(() => setNotice("已同步最新账本")).catch((e) => setError(e.message))}
+                onRefresh={() => refresh().then(result => { if (result) setNotice("已同步最新账本"); }).catch((e) => setError(e.message))}
                 initial={newEntry()}
                 editing={false}
                 state={state}
@@ -1216,7 +984,7 @@ function App() {
               await saveEntry(entry, true);
             }}
             onBulkSave={async entries => {
-              await queueMutations(entries.map(entryUpdate));
+              await queueMutation(entries.map(entryUpdate));
             }}
             onEdit={(entry) => {
               setEditor({ ...entry });
@@ -1456,7 +1224,7 @@ function App() {
           key={latestSettings?.id ?? "settings"} initialSection={latestSettings?.section}
           state={(latestSettings && serverSnapshot) || state} defaults={defaultCategories}
           onCategoryChange={value => queueMutation(categoryChange(value))}
-          onPasswordChanged={() => { resetHistory(); closeSession(); setPassword(""); setPage("entry"); setNotice("密码已修改，请使用新密码登录。"); }}
+          onPasswordChanged={() => { resetHistory(); session.passwordChanged(); setPassword(""); setPage("entry"); }}
           onEditAccount={setAccountEditor}
           onRenameAccountGroup={(id, name, expectedName) => queueMutation(accountGroupRename(id, name, expectedName))}
           onAccountGroupChange={async (id, value) => {
@@ -1468,7 +1236,7 @@ function App() {
         {page === "data" && state && (
           <DataPage
             state={state}
-            onRefresh={async () => { await refresh(); }}
+            onRefresh={async () => Boolean(await refresh())}
             onError={setError}
             onNotice={setNotice}
           />
@@ -1491,7 +1259,7 @@ function App() {
           onClose={() => setBlockedEditor(null)}
           onSave={async value => {
             const change = entryRecoveryChange(blockedEditor.entry, Boolean(blockedEditor.current), value);
-            await flushPendingMutations({ kind: "edit", target: blockedEditor.target, change });
+            await act({ kind: "edit", target: blockedEditor.target, change });
             setBlockedEditor(null);
           }}
         />
@@ -1918,7 +1686,7 @@ function DataPage({
   onNotice,
 }: {
   state: State;
-  onRefresh: () => Promise<void>;
+  onRefresh: () => Promise<boolean>;
   onError: (s: string) => void;
   onNotice: (s: string) => void;
 }) {
@@ -2139,7 +1907,7 @@ function DataPage({
                   );
                   setUpload(null);
                   setPreview(null);
-                  await onRefresh();
+                  if (!await onRefresh()) return;
                   onNotice(
                     `成功导入 ${result.count} 笔。可在下方撤销整个批次。`,
                   );
@@ -2187,7 +1955,7 @@ function DataPage({
                           onClick={() =>
                             action(async () => {
                               await api(`/imports/${x.id}/rollback`, {});
-                              await onRefresh();
+                              if (!await onRefresh()) return;
                               onNotice("该批次已撤销；已创建的账户保留。");
                             })
                           }
