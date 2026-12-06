@@ -39,6 +39,8 @@ export function createLedgerSession({
   let unsubscribeQueue: (() => void) | undefined;
   let pendingFlush = 0;
   let pendingSnapshotRefreshes = 0;
+  // The user asked to leave, so an expired session needs no "sign in again" message.
+  let signingOut = false;
   let retryTimer: number | undefined;
   let refreshTimer: number | undefined;
   let retryDelay = initialRetryDelay;
@@ -83,7 +85,7 @@ export function createLedgerSession({
   function unauthorized() {
     if (!status.logged) return;
     // A user waiting on a queue action needs feedback even during startup.
-    const silent = starting && pendingSnapshotRefreshes === 0;
+    const silent = signingOut || (starting && pendingSnapshotRefreshes === 0);
     close();
     report.error(silent ? "" : "请重新登录");
   }
@@ -256,11 +258,14 @@ export function createLedgerSession({
   async function signOut() {
     if (!active || !status.logged) return false;
     const startedIn = epoch;
+    signingOut = true;
     try {
       await api("/logout", {});
     } catch (error) {
       if (isUnauthorized(error) && active && !status.logged) return true;
       throw error;
+    } finally {
+      signingOut = false;
     }
     if (!isCurrent(startedIn)) return false;
     close();

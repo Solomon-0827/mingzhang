@@ -157,7 +157,7 @@ describe("ledger session authentication", () => {
     fetch.mockResolvedValueOnce(unauthorizedResponse());
     await expect(session.signOut()).resolves.toBe(true);
     expect(session.status().logged).toBe(false);
-    expect(report.error.mock.calls).toEqual([["请重新登录"]]);
+    expect(report.error.mock.calls).toEqual([[""]]);
     expect(onSignedOut).toHaveBeenCalledOnce();
   });
 
