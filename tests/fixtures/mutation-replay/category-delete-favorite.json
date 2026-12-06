@@ -1,0 +1,337 @@
+{
+  "name": "category-delete-favorite",
+  "initial": {
+    "accounts": [
+      {
+        "id": "10000000-0000-4000-8000-000000000001",
+        "name": "日常钱包",
+        "kind": "wallet",
+        "group_id": "wallet",
+        "opening_cents": 10000,
+        "balance_cents": 8750,
+        "order": null
+      }
+    ],
+    "account_groups": [
+      {
+        "id": "bank",
+        "name": "银行卡",
+        "kind": "bank",
+        "order": null
+      },
+      {
+        "id": "wallet",
+        "name": "电子钱包",
+        "kind": "wallet",
+        "order": null
+      },
+      {
+        "id": "cash",
+        "name": "现金",
+        "kind": "cash",
+        "order": null
+      },
+      {
+        "id": "credit",
+        "name": "信用卡",
+        "kind": "credit",
+        "order": null
+      },
+      {
+        "id": "receivable",
+        "name": "债权",
+        "kind": "receivable",
+        "order": null
+      },
+      {
+        "id": "liability",
+        "name": "负债",
+        "kind": "liability",
+        "order": null
+      }
+    ],
+    "category_catalog": {
+      "items": {
+        "日常/餐饮": [
+          "expense"
+        ],
+        "日常/购物": [
+          "expense"
+        ],
+        "日常/交通": [
+          "expense"
+        ],
+        "居住/房租": [
+          "expense"
+        ],
+        "居住/水电": [
+          "expense"
+        ],
+        "生活/娱乐": [
+          "expense"
+        ],
+        "生活/旅行": [
+          "expense"
+        ],
+        "健康/医疗": [
+          "expense"
+        ],
+        "学习/书籍": [
+          "expense"
+        ],
+        "收入/工资": [
+          "income"
+        ],
+        "收入/其他": [
+          "income"
+        ],
+        "未分类": [
+          "income",
+          "expense"
+        ]
+      },
+      "hidden": [],
+      "retired": [],
+      "order": []
+    },
+    "ordering": {
+      "accounts": [
+        "10000000-0000-4000-8000-000000000001"
+      ],
+      "account_groups": [
+        "bank",
+        "wallet",
+        "cash",
+        "credit",
+        "receivable",
+        "liability"
+      ],
+      "categories": [
+        "学习/书籍",
+        "日常/餐饮"
+      ],
+      "favorites": [
+        "学习/书籍",
+        "日常/餐饮"
+      ]
+    },
+    "entries": [
+      {
+        "id": "40000000-0000-4000-8000-000000000001",
+        "kind": "expense",
+        "amount_cents": 1250,
+        "account_id": "10000000-0000-4000-8000-000000000001",
+        "to_account_id": null,
+        "category": "学习/书籍",
+        "deleted": 0,
+        "remaining_cents": 1250
+      }
+    ]
+  },
+  "mutations": [
+    {
+      "type": "category.change",
+      "path": "/categories",
+      "method": "POST",
+      "body": {
+        "action": "delete",
+        "level": "child",
+        "path": "学习/书籍",
+        "name": "",
+        "kind": "expense",
+        "version": 0
+      }
+    }
+  ],
+  "expected": {
+    "accounts": [
+      {
+        "id": "10000000-0000-4000-8000-000000000001",
+        "name": "日常钱包",
+        "kind": "wallet",
+        "group_id": "wallet",
+        "opening_cents": 10000,
+        "balance_cents": 8750,
+        "order": null
+      }
+    ],
+    "account_groups": [
+      {
+        "id": "bank",
+        "name": "银行卡",
+        "kind": "bank",
+        "order": null
+      },
+      {
+        "id": "wallet",
+        "name": "电子钱包",
+        "kind": "wallet",
+        "order": null
+      },
+      {
+        "id": "cash",
+        "name": "现金",
+        "kind": "cash",
+        "order": null
+      },
+      {
+        "id": "credit",
+        "name": "信用卡",
+        "kind": "credit",
+        "order": null
+      },
+      {
+        "id": "receivable",
+        "name": "债权",
+        "kind": "receivable",
+        "order": null
+      },
+      {
+        "id": "liability",
+        "name": "负债",
+        "kind": "liability",
+        "order": null
+      }
+    ],
+    "category_catalog": {
+      "items": {
+        "日常/餐饮": [
+          "expense"
+        ],
+        "日常/购物": [
+          "expense"
+        ],
+        "日常/交通": [
+          "expense"
+        ],
+        "居住/房租": [
+          "expense"
+        ],
+        "居住/水电": [
+          "expense"
+        ],
+        "生活/娱乐": [
+          "expense"
+        ],
+        "生活/旅行": [
+          "expense"
+        ],
+        "健康/医疗": [
+          "expense"
+        ],
+        "收入/工资": [
+          "income"
+        ],
+        "收入/其他": [
+          "income"
+        ],
+        "未分类": [
+          "income",
+          "expense"
+        ],
+        "学习": [
+          "expense"
+        ]
+      },
+      "hidden": [
+        "学习/书籍"
+      ],
+      "retired": [],
+      "order": []
+    },
+    "ordering": {
+      "accounts": [
+        "10000000-0000-4000-8000-000000000001"
+      ],
+      "account_groups": [
+        "bank",
+        "wallet",
+        "cash",
+        "credit",
+        "receivable",
+        "liability"
+      ],
+      "categories": [
+        "学习/书籍",
+        "日常/餐饮"
+      ],
+      "favorites": [
+        "日常/餐饮"
+      ]
+    },
+    "entries": [
+      {
+        "id": "40000000-0000-4000-8000-000000000001",
+        "kind": "expense",
+        "amount_cents": 1250,
+        "account_id": "10000000-0000-4000-8000-000000000001",
+        "to_account_id": null,
+        "category": "学习/书籍",
+        "deleted": 0,
+        "remaining_cents": 1250
+      }
+    ]
+  },
+  "setup": [
+    {
+      "type": "account.create",
+      "path": "/accounts",
+      "method": "POST",
+      "body": {
+        "id": "10000000-0000-4000-8000-000000000001",
+        "name": "日常钱包",
+        "kind": "wallet",
+        "group_id": "wallet",
+        "opening_cents": 10000,
+        "balance_cents": 10000,
+        "version": 1
+      }
+    },
+    {
+      "type": "entry.create",
+      "path": "/entries",
+      "method": "POST",
+      "body": {
+        "id": "40000000-0000-4000-8000-000000000001",
+        "date": "2026-01-01",
+        "kind": "expense",
+        "amount_cents": 1250,
+        "account_id": "10000000-0000-4000-8000-000000000001",
+        "to_account_id": null,
+        "category": "学习/书籍",
+        "merchant": "",
+        "memo": "",
+        "counterparty": "",
+        "reference_id": null,
+        "version": 1
+      }
+    },
+    {
+      "type": "order.update",
+      "path": "/display-order",
+      "method": "PUT",
+      "body": {
+        "accounts": [
+          "10000000-0000-4000-8000-000000000001"
+        ],
+        "account_groups": [
+          "bank",
+          "wallet",
+          "cash",
+          "credit",
+          "receivable",
+          "liability"
+        ],
+        "categories": [
+          "学习/书籍",
+          "日常/餐饮"
+        ],
+        "version": 0,
+        "favorites": [
+          "学习/书籍",
+          "日常/餐饮"
+        ]
+      }
+    }
+  ]
+}
