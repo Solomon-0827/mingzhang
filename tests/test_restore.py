@@ -110,9 +110,16 @@ def test_restore_starts_a_new_epoch_and_revalidates_queued_changes(tmp_path, mon
             rejected = save(client, "Needs review", historical_id)
             assert rejected.status_code == 409
             assert rejected.json().get("code") != "mutation_cancelled"
+            detail = ("恢复的备份已包含这条修改，请核对后处理。" if historical_id == included
+                      else "恢复备份前已放弃这条修改，请核对后处理。")
+            assert rejected.json() == {"detail": detail, "ledger_epoch": after["ledger_epoch"]}
         stale_cancel = client.post(f"/api/mutation-receipts/{later}/cancel", json={"ledger_epoch": before["ledger_epoch"]})
         assert stale_cancel.status_code == 409
         assert stale_cancel.json()["ledger_epoch"] == after["ledger_epoch"]
+        assert stale_cancel.json() == {
+            "code": "ledger_epoch_changed", "detail": "账本已恢复，请刷新后再处理这条修改。",
+            "ledger_epoch": after["ledger_epoch"],
+        }
         assert save(client, "After backup", later).status_code == 200
         assert set(sync(client)["committed"]) == {included, later}
         assert cancel(client, included)["ledger_epoch"] == after["ledger_epoch"]

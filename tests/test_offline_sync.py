@@ -9,7 +9,8 @@ import pytest
 
 from backend import main
 from backend.categories import CategoryChange, change_category
-from backend.db import connect, reset_restored_history
+from backend.db import connect
+from backend.mutations import restore_history
 from tests.conftest import PASSWORD
 
 
@@ -25,6 +26,7 @@ def test_cancel_and_commit_are_exclusive(client, first):
         refused = client.post("/api/accounts", json=body, headers=headers)
         assert refused.status_code == 409
         assert refused.json()["code"] == "mutation_cancelled"
+        assert refused.json() == {"code": "mutation_cancelled", "detail": "这条修改已被放弃", "ledger_epoch": epoch}
         assert client.get("/api/state").json()["accounts"] == []
         assert client.post(path).json() == {"committed": False, "result": None, "ledger_epoch": epoch}
         # A new payload version uses a different receipt ID.
@@ -231,7 +233,7 @@ def test_sync_snapshot_covers_mutations_already_in_the_restored_ledger(client):
     assert saved.status_code == 200
     assert client.post(f"/api/mutation-receipts/{cancelled}/cancel").status_code == 200
     with connect() as db:
-        reset_restored_history(db, None)
+        restore_history(db, None)
     assert client.post("/api/login", json={"password": PASSWORD}).status_code == 200
 
     response = client.post("/api/sync-state", json={"mutation_ids": [included, cancelled, included, missing]})
@@ -311,3 +313,38 @@ def test_receipt_status_handles_legacy_receipts_and_invalid_ids(client):
         "ledger_epoch": client.get("/api/state").json()["ledger_epoch"],
     }
     assert client.get("/api/mutation-receipts/invalid!").status_code == 400
+
+    replay = client.post(
+        "/api/accounts",
+        json={"name": "旧回执", "kind": "cash", "opening_cents": 0},
+        headers={"X-Mingzhang-Mutation": mutation_id},
+    )
+    assert replay.status_code == 200
+    epoch = client.get("/api/state").json()["ledger_epoch"]
+    assert replay.json() == {"ok": True, "duplicate": True, "ledger_epoch": epoch}
+
+
+@pytest.mark.parametrize("headers", [{}, {"X-Mingzhang-Mutation": ""}])
+def test_mutation_without_id_returns_only_the_applied_result(client, headers):
+    account_id = str(uuid4())
+    revision = client.get("/api/state").json()["revision"]
+    response = client.post(
+        "/api/accounts",
+        json={"id": account_id, "name": "无回执账户", "kind": "cash", "opening_cents": 0},
+        headers=headers,
+    )
+    assert response.status_code == 200
+    assert response.json() == {"id": account_id}
+    assert client.get("/api/state").json()["revision"] == revision + 1
+
+
+def test_invalid_mutation_ids_return_the_same_error_on_all_routes(client):
+    responses = [
+        client.get("/api/mutation-receipts/invalid!"),
+        client.post("/api/mutation-receipts/invalid!/cancel"),
+        client.post("/api/accounts", json={"name": "无效编号", "kind": "cash", "opening_cents": 0},
+                    headers={"X-Mingzhang-Mutation": "invalid!"}),
+    ]
+    for response in responses:
+        assert response.status_code == 400
+        assert response.json() == {"detail": "同步任务编号无效"}
