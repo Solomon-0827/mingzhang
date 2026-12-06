@@ -99,10 +99,11 @@ def rollback_batch(db, bid) -> dict:
 def import_sui(db, content, name, account_kinds=None, calibrations=None) -> dict:
     digest = hashlib.sha256(content).hexdigest()
     batch_id = str(uuid5(NAMESPACE_URL, "sui-xls:" + digest))
+    # Parsing reads no ledger data, so it runs before taking the write lock.
+    records = sui_import.parse_sui(content)
     db.execute("BEGIN IMMEDIATE")
     if db.execute("SELECT 1 FROM imports WHERE id=?", (batch_id,)).fetchone():
         raise ValueError("该文件已导入，未重复写入")
-    records = sui_import.parse_sui(content)
     account_kinds = account_kinds or {}
     names = sorted({r[k] for r in records for k in ["account", "target"] if r[k]})
     accounts = {}
