@@ -19,9 +19,10 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
+from backend import mutations
 from backend.auth import authenticated, hash_password, token_hash, verify_password
 from backend.categories import CategoryChange, catalog, change_category
-from backend.db import advance_ledger_revision, backup, connect, db_path, initialize, ledger_epoch
+from backend.db import advance_ledger_revision, backup, connect, db_path, initialize
 from backend.entry_kinds import ENTRY_KINDS
 from backend.importing import commit_import, preview, read_file
 from backend.ledger import (
@@ -97,54 +98,35 @@ async def protect(request, call_next):
 
 
 def run_mutation(request: Request, apply):
-    mutation_id = request.headers.get("x-mingzhang-mutation", "")
+    mutation_id = request.headers.get("x-mingzhang-mutation") or None
     if mutation_id:
         validate_mutation_id(mutation_id)
     with connect() as db:
-        # Replay, cancellation and commit all acquire the same SQLite write lock.
-        db.execute("BEGIN IMMEDIATE")
-        epoch = ledger_epoch(db)
-        if mutation_id:
-            receipt = db.execute("SELECT result FROM mutation_receipts WHERE id=?", (mutation_id,)).fetchone()
-            if receipt is not None:
-                return {**receipt_result(receipt), "ledger_epoch": epoch}
-            if db.execute("SELECT 1 FROM cancelled_mutations WHERE id=?", (mutation_id,)).fetchone():
+        outcome = mutations.execute(db, mutation_id, apply)
+        match outcome:
+            case mutations.Committed(result, epoch) | mutations.Duplicate(result, epoch):
+                return {**result, "ledger_epoch": epoch} if mutation_id else result
+            case mutations.Cancelled(epoch):
                 return JSONResponse({"code": "mutation_cancelled", "detail": "这条修改已被放弃", "ledger_epoch": epoch},
                                     status_code=409)
-            restored = db.execute("SELECT cancelled FROM restored_mutations WHERE id=?", (mutation_id,)).fetchone()
-            if restored is not None:
-                detail = ("恢复备份前已放弃这条修改，请核对后处理。" if restored[0]
+            case mutations.Restored(was_cancelled, epoch):
+                detail = ("恢复备份前已放弃这条修改，请核对后处理。" if was_cancelled
                           else "恢复的备份已包含这条修改，请核对后处理。")
                 return JSONResponse({"detail": detail, "ledger_epoch": epoch}, status_code=409)
-        result = apply(db)
-        advance_ledger_revision(db)
-        if mutation_id:
-            db.execute("INSERT INTO mutation_receipts(id,result) VALUES (?,?)", (mutation_id, json.dumps(result)))
-        return {**result, "ledger_epoch": epoch} if mutation_id else result
 
 
-def validate_mutation_id(mutation_id):
-    if len(mutation_id) > 100 or not mutation_id.replace("-", "").isalnum():
-        fail("同步任务编号无效")
-
-
-def receipt_result(receipt):
-    return json.loads(receipt["result"]) if receipt["result"] is not None else {"ok": True, "duplicate": True}
-
-
-def receipt_status(epoch, receipt):
-    return {"ledger_epoch": epoch, "committed": receipt is not None,
-            "result": receipt_result(receipt) if receipt is not None else None}
+def validate_mutation_id(mutation_id: str):
+    try:
+        mutations.validate_id(mutation_id)
+    except mutations.InvalidMutationId as error:
+        fail(str(error))
 
 
 @app.get("/api/mutation-receipts/{mutation_id}", dependencies=[Depends(authenticated)])
 def mutation_receipt(mutation_id: str):
     validate_mutation_id(mutation_id)
     with connect() as db:
-        # Check after any writer already committing this receipt has finished.
-        db.execute("BEGIN IMMEDIATE")
-        receipt = db.execute("SELECT result FROM mutation_receipts WHERE id=?", (mutation_id,)).fetchone()
-        return receipt_status(ledger_epoch(db), receipt)
+        return mutations.receipt(db, mutation_id)
 
 
 class CancelMutation(BaseModel):
@@ -155,15 +137,11 @@ class CancelMutation(BaseModel):
 def cancel_mutation(mutation_id: str, body: CancelMutation | None = None):
     validate_mutation_id(mutation_id)
     with connect() as db:
-        db.execute("BEGIN IMMEDIATE")
-        epoch = ledger_epoch(db)
-        if body and body.ledger_epoch is not None and body.ledger_epoch != epoch:
+        outcome = mutations.cancel(db, mutation_id, body.ledger_epoch if body else None)
+        if isinstance(outcome, mutations.EpochChanged):
             return JSONResponse({"code": "ledger_epoch_changed", "detail": "账本已恢复，请刷新后再处理这条修改。",
-                                 "ledger_epoch": epoch}, status_code=409)
-        receipt = db.execute("SELECT result FROM mutation_receipts WHERE id=?", (mutation_id,)).fetchone()
-        if receipt is None:
-            db.execute("INSERT OR IGNORE INTO cancelled_mutations(id) VALUES (?)", (mutation_id,))
-        return receipt_status(epoch, receipt)
+                                 "ledger_epoch": outcome.epoch}, status_code=409)
+        return outcome
 
 
 class Login(BaseModel):
@@ -253,8 +231,7 @@ def state():
 
 def ledger_state(db):
     result = snapshot(db)
-    result["ledger_epoch"] = ledger_epoch(db)
-    result["revision"] = db.execute("SELECT revision FROM ledger_revision WHERE id=1").fetchone()[0]
+    result["ledger_epoch"], result["revision"] = mutations.ledger_version(db)
     result["demo"] = bool(db.execute("SELECT 1 FROM settings WHERE key='demo'").fetchone())
     result["server_time"] = datetime.now().isoformat()
     result["backup_date"] = max((p.name for p in BACKUP_DIR.glob("ledger-*.sqlite3")), default=None)
@@ -271,14 +248,7 @@ def sync_state(body: SyncStateRequest):
         # Read the ledger and receipts from the same SQLite snapshot.
         db.execute("BEGIN")
         result = ledger_state(db)
-        # A restored mutation can be covered by the snapshot without a current-epoch receipt.
-        committed = [row[0] for row in db.execute(
-            """WITH requested(id) AS (SELECT value FROM json_each(?))
-               SELECT id FROM mutation_receipts WHERE id IN requested
-               UNION
-               SELECT id FROM restored_mutations WHERE cancelled = 0 AND id IN requested""",
-            (json.dumps(body.mutation_ids),),
-        )]
+        committed = mutations.committed_ids(db, body.mutation_ids)
     return {"snapshot": result, "committed": committed, "revision": result["revision"],
             "ledger_epoch": result["ledger_epoch"]}
 

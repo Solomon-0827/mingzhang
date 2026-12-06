@@ -8,7 +8,8 @@ from contextlib import closing
 from pathlib import Path
 
 from backend.auth import hash_password, verify_password
-from backend.db import backup, connect, db_path, initialize, reset_restored_history
+from backend.db import backup, connect, db_path, initialize
+from backend.mutations import restore_history
 
 parser = argparse.ArgumentParser()
 parser.add_argument("command", choices=["init", "password", "backup", "restore"])
@@ -77,7 +78,7 @@ else:
                 db.execute(f"SELECT 1 FROM {table} LIMIT 1")
             previous = backup(str(target) + ".before-restore") if target.exists() else None
             with db:
-                reset_restored_history(db, previous)
+                restore_history(db, previous)
         os.chmod(staged, 0o600)
         for suffix in ["-wal", "-shm"]:
             Path(str(target) + suffix).unlink(missing_ok=True)

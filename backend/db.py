@@ -74,31 +74,6 @@ def advance_ledger_revision(db):
     db.execute("UPDATE ledger_revision SET revision=revision+1 WHERE id=1")
 
 
-def ledger_epoch(db):
-    return db.execute("SELECT value FROM settings WHERE key='ledger_epoch'").fetchone()[0]
-
-
-def reset_restored_history(db, previous):
-    db.execute("INSERT OR REPLACE INTO settings VALUES ('ledger_epoch', ?)", (str(uuid4()),))
-    db.execute("DELETE FROM sessions")
-    db.execute("CREATE TABLE IF NOT EXISTS restored_mutations(id TEXT PRIMARY KEY, cancelled INTEGER NOT NULL)")
-    tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    if "mutation_receipts" in tables:
-        db.execute("INSERT OR IGNORE INTO restored_mutations SELECT id, 0 FROM mutation_receipts")
-        db.execute("DELETE FROM mutation_receipts")
-    if "cancelled_mutations" in tables:
-        db.execute("INSERT OR REPLACE INTO restored_mutations SELECT id, 1 FROM cancelled_mutations")
-        db.execute("DELETE FROM cancelled_mutations")
-    if previous is not None:
-        # A discard made after the backup still bars a delayed replay of that ID.
-        db.execute("ATTACH DATABASE ? AS previous", (str(previous),))
-        tables = {row[0] for row in db.execute("SELECT name FROM previous.sqlite_master WHERE type='table'")}
-        if "cancelled_mutations" in tables:
-            db.execute("INSERT OR REPLACE INTO restored_mutations SELECT id, 1 FROM previous.cancelled_mutations")
-        if "restored_mutations" in tables:
-            db.execute("INSERT OR REPLACE INTO restored_mutations SELECT id, 1 FROM previous.restored_mutations WHERE cancelled")
-
-
 def backup(destination):
     destination = Path(destination)
     if destination.resolve() == db_path().resolve():
