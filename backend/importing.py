@@ -10,7 +10,7 @@ from uuid import uuid4
 import openpyxl
 
 from backend.entry_kinds import ENTRY_KINDS, IMPORT_KINDS
-from backend.ledger import Entry, fail, save_entry
+from backend.ledger import Entry, fail
 
 ALIASES = {
     "date": ["日期", "时间", "交易时间", "交易日期", "date"],
@@ -132,21 +132,3 @@ def preview(db, rows, headers, mapping):
         except (ValueError, InvalidOperation) as exc:
             results.append(dict(row=i + 2, error=str(exc), duplicate=False, source=source))
     return dict(rows=results, new_accounts=new_accounts)
-
-
-def commit_import(db, batch, selection):
-    payload = json.loads(batch["payload"])
-    preview_data = preview(db, payload["rows"], payload["headers"], payload["mapping"])
-    chosen = [x for x in preview_data["rows"] if x["row"] in selection]
-    if not chosen or any(x["error"] for x in chosen):
-        fail("请选择至少一条有效记录")
-    if any(x["duplicate"] for x in chosen):
-        fail("发现重复记录，请重新预览并取消重复行")
-    used = {x["entry"]["account_id"] for x in chosen} | {x["entry"]["to_account_id"] for x in chosen}
-    for name, aid in preview_data["new_accounts"].items():
-        if aid in used:
-            db.execute("INSERT INTO accounts(id,name,kind,opening_cents) VALUES (?,?,?,0)", (aid, name, "bank"))
-    for x in chosen:
-        save_entry(db, Entry(**x["entry"]), batch_id=batch["id"], fingerprint=x["fingerprint"])
-    db.execute("UPDATE imports SET status='committed' WHERE id=?", (batch["id"],))
-    return len(chosen)

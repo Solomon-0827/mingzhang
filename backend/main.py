@@ -19,13 +19,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
-from backend import accounts, mutations
+from backend import accounts, imports, mutations
 from backend.accounts import AccountGroup, AccountGroupRename
 from backend.auth import authenticated, hash_password, token_hash, verify_password
 from backend.categories import CategoryChange, catalog, change_category
-from backend.db import advance_ledger_revision, backup, connect, db_path, initialize
+from backend.db import backup, connect, db_path, initialize
 from backend.entry_kinds import ENTRY_KINDS
-from backend.importing import commit_import, preview, read_file
 from backend.ledger import (
     Account,
     AccountUpdate,
@@ -373,38 +372,18 @@ def get_report(start: date, end: date):
 @app.post("/api/imports/upload", dependencies=[Depends(authenticated)])
 async def upload(file: UploadFile = File(...)):
     content = await file.read(5 * 1024 * 1024 + 1)
-    headers, rows, mapping = read_file(content, file.filename or "")
-    bid = str(uuid4())
     with connect() as db:
-        db.execute(
-            "INSERT INTO imports(id,name,payload) VALUES (?,?,?)",
-            (bid, (file.filename or "")[:200], json.dumps(dict(headers=headers, rows=rows, mapping=mapping))),
-        )
-        advance_ledger_revision(db)
-    return dict(id=bid, headers=headers, mapping=mapping, sample=rows[:3], count=len(rows))
+        return imports.create_batch(db, file.filename or "", content)
 
 
 class Mapping(BaseModel):
     mapping: dict[str, str]
 
 
-def get_batch(db, bid):
-    row = db.execute("SELECT * FROM imports WHERE id=?", (bid,)).fetchone()
-    if not row:
-        fail("导入批次不存在", 404)
-    return row
-
-
 @app.post("/api/imports/{bid}/preview", dependencies=[Depends(authenticated)])
 def preview_import(bid: str, body: Mapping):
     with connect() as db:
-        batch = get_batch(db, bid)
-        if batch["status"] != "preview":
-            fail("该批次已经处理")
-        payload = json.loads(batch["payload"])
-        payload["mapping"] = body.mapping
-        db.execute("UPDATE imports SET payload=? WHERE id=?", (json.dumps(payload), bid))
-        return preview(db, payload["rows"], payload["headers"], body.mapping)
+        return imports.preview_batch(db, bid, body.mapping)
 
 
 class Selection(BaseModel):
@@ -414,29 +393,13 @@ class Selection(BaseModel):
 @app.post("/api/imports/{bid}/commit", dependencies=[Depends(authenticated)])
 def commit(bid: str, body: Selection):
     with connect() as db:
-        db.execute("BEGIN IMMEDIATE")
-        batch = get_batch(db, bid)
-        if batch["status"] != "preview":
-            fail("该批次已经处理，未重复导入", 409)
-        count = commit_import(db, batch, set(body.rows))
-        audit(db, "import.commit", {"id": bid, "count": count})
-        advance_ledger_revision(db)
-    return {"count": count}
+        return imports.commit_batch(db, bid, body.rows)
 
 
 @app.post("/api/imports/{bid}/rollback", dependencies=[Depends(authenticated)])
 def rollback(bid: str):
     with connect() as db:
-        db.execute("BEGIN IMMEDIATE")
-        batch = get_batch(db, bid)
-        if batch["status"] != "committed":
-            fail("仅已导入批次可撤销")
-        rows = list(db.execute("SELECT * FROM entries WHERE batch_id=? AND deleted=0", (bid,)))
-        for row in rows:
-            set_deleted(db, row["id"], row["version"], True)
-        db.execute("UPDATE imports SET status='rolled_back' WHERE id=?", (bid,))
-        advance_ledger_revision(db)
-    return {"ok": True}
+        return imports.rollback_batch(db, bid)
 
 
 @app.get("/api/export.csv", dependencies=[Depends(authenticated)])
