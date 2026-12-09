@@ -183,13 +183,23 @@ input::file-selector-button {
   transform: translate(3px, 3px);
   box-shadow: 1px 1px 0 var(--button-backing);
 }
+.modal .icon-button,
+.modal .icon-button:is(:hover, :active):not(:disabled) {
+  background: transparent;
+  box-shadow: none;
+  transform: none;
+  transition: none;
+}
+.modal .icon-button:hover:not(:disabled) { background: #f4efe4; }
 .segments .selected, .kind-selection, .nav-selection {
   border-radius: 3px;
   box-shadow: 2px 2px 0 #e0d8c880;
 }
 button:disabled { box-shadow: none; transform: none; }
 @media (prefers-reduced-motion: reduce) {
-  .shell button, .shell .primary, .shell .secondary { transition: none; }
+  .shell button, .shell .primary, .shell .secondary,
+  .sync-queue-dialog .primary, .sync-queue-dialog .secondary { transition: none; }
+  .sync-queue-dialog :is(.primary, .secondary):is(:hover, :active):not(:disabled) { transform: none; }
 }
 
 /* Account headings and totals share the sheet; only navigation/table headers are tinted. */
