@@ -1,4 +1,5 @@
 import { kindLabel } from "./entry-kinds";
+import { Info } from "lucide-react";
 import { useState } from "react";
 import { applyMutation, type OfflineMutation } from "./offline-mutations";
 import { categoryChange, entryCreate, entryUpdate, mutationTarget, type MutationBodies } from "./mutations";
@@ -18,6 +19,12 @@ const titles = {
   "account-group.delete": "删除账户类型",
   "order.update": "修改显示顺序和常用分类",
 } as const;
+
+const categoryActions = { add: "新增", rename: "修改", delete: "删除", restore: "恢复" };
+
+export function queuedTitle(item: OfflineMutation) {
+  return item.type === "category.change" ? (categoryActions[item.body.action] || "修改") + "分类" : titles[item.type];
+}
 
 const entryFields = {
   date: "日期", kind: "类型", amount_cents: "金额", account_id: "账户", to_account_id: "关联账户",
@@ -153,14 +160,10 @@ export function describeBlocked(item: OfflineMutation, state: State | null) {
   const account = (id?: string | null) => state?.accounts.find(value => value.id === id)?.name || id;
   const targetId = mutationTarget(item);
   const { type, body } = item;
-  let title: string;
   if (type === "category.change") {
-    const actions: Record<string, string> = { add: "新增", rename: "修改", delete: "删除", restore: "恢复" };
-    title = (actions[String(body.action)] || "修改") + "分类";
     field("分类", body.path);
     if (body.name) field("新名称", body.name);
   } else {
-    title = titles[type];
     if (type === "entry.create" || type === "entry.update" || type === "entry.delete" || type === "entry.restore") {
       const entry = (type === "entry.create" || type === "entry.update")
         ? body
@@ -200,7 +203,25 @@ export function describeBlocked(item: OfflineMutation, state: State | null) {
       if (!fields.length) field("显示顺序和常用分类", "与当前设置一致");
     }
   }
-  return { title, fields };
+  return { title: queuedTitle(item), fields };
+}
+
+export function summarizeQueued(item: OfflineMutation, state: State | null) {
+  if (item.type === "order.update") return "显示顺序和常用分类";
+  const { fields } = describeBlocked(item, state);
+  const present = fields.filter(([, value]) => value !== "—" && value.trim());
+  let summary: string;
+  if (item.type.startsWith("entry.")) {
+    summary = present.filter(([label]) => ["日期", "金额", "分类", "流水编号"].includes(label))
+      .map(([, value]) => value).join(" · ");
+  } else if (item.type === "category.change") {
+    summary = present.map(([, value]) => value).join(" → ");
+  } else if (item.type === "account.create" || item.type === "account.update" || item.type === "account.delete") {
+    summary = present.find(([label]) => label === "账户")?.[1] ?? "";
+  } else {
+    summary = present.slice(0, 3).map(([, value]) => value).join(" · ");
+  }
+  return summary.replace(/\s+/g, " ").trim();
 }
 
 export function BlockedSyncDetails({ item, state, waiting, onRetry, onEdit, onRebase, onOpenSettings, onDiscard }: {
@@ -214,6 +235,7 @@ export function BlockedSyncDetails({ item, state, waiting, onRetry, onEdit, onRe
   onDiscard: (confirm: (snapshot: State) => boolean) => Promise<void>;
 }) {
   const { title, fields } = describeBlocked(item, state);
+  const amount = fields.find(([label]) => label === "金额")?.[1];
   const rebase = item.blocked?.status === 409 && canRebase(item, state);
   const settings = item.blocked?.status === 409 && !rebase && recoverySettings(item);
   const discard = (snapshot: State) => {
@@ -238,14 +260,23 @@ export function BlockedSyncDetails({ item, state, waiting, onRetry, onEdit, onRe
   }
   return (
     <div className="blocked-sync-details" aria-busy={busy}>
-      <h3>{title}</h3>
-      <dl>{fields.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
-      {reason && <p><strong>上次拒绝原因</strong> {reason}</p>}
-      <p><small>{rejectedAt && `${rejectedAt} · `}后续 {waiting} 项修改正在等待同步</small></p>
-      {settings && <p>{item.type === "account.update" || item.type === "order.update"
+      <div className="blocked-sync-heading">
+        <span className={item.blocked ? "blocked-sync-chip rejected" : "blocked-sync-chip"}>
+          {item.blocked ? "未能同步" : "下一条"}
+        </span>
+        <h3>{title}</h3>
+        {amount && <span className="blocked-sync-amount">{amount}</span>}
+      </div>
+      <dl>{fields.filter(([label]) => label !== "金额").map(([label, value]) =>
+        <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+      {reason && <div className="blocked-sync-reason">
+        <p><strong>上次拒绝原因</strong> {reason}</p>
+        <small>{rejectedAt}</small>
+      </div>}
+      {settings && <p className="blocked-sync-note">{item.type === "account.update" || item.type === "order.update"
         ? "这条修改使用的是旧设置，直接套用可能覆盖其他设备的账户资料、余额或排序。请打开最新设置重做，再回来放弃这条旧修改。"
         : "对应的设置已发生变化。请打开最新设置重新操作，再回来放弃这条旧修改。"}</p>}
-      {!state && <p>联网后才能放弃这条修改</p>}
+      {!state && <p className="blocked-sync-note">联网后才能放弃这条修改</p>}
       <div className="blocked-sync-actions">
         <button type="button" className="primary" autoFocus disabled={busy} onClick={() => void run(onRetry)}>重新同步</button>
         {onEdit && (item.type === "entry.create" || item.type === "entry.update") &&
@@ -269,10 +300,14 @@ export function BlockedSyncDetails({ item, state, waiting, onRetry, onEdit, onRe
             setMessage("无法访问剪贴板，请选中下方内容手动复制。");
           }
         })}>复制内容</button>
-        <button type="button" className="secondary discard-sync" disabled={busy || !state}
-          onClick={() => void run(() => onDiscard(discard))}>放弃这条修改</button>
+        <div className="blocked-sync-discard">
+          <button type="button" className="discard-sync" disabled={busy || !state}
+            onClick={() => void run(() => onDiscard(discard))}>放弃这条修改</button>
+        </div>
       </div>
-      {message && <p role="status">{message}</p>}
+      {message && <p className="blocked-sync-note blocked-sync-status" role="status">
+        <Info size={16} aria-hidden="true" />{message}
+      </p>}
       {copyText && <textarea aria-label="修改内容" readOnly value={copyText} onFocus={event => event.currentTarget.select()} />}
     </div>
   );

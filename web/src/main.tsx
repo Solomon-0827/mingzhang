@@ -48,7 +48,7 @@ import {
   categoryChange, entryCreate, entryDelete, entryRestore, entryUpdate, mutationTarget, orderUpdate,
 } from "./mutations";
 import type { BlockedMutation } from "./sync-queue";
-import { BlockedSyncDetails, describeBlocked, entryRecoveryChange, prepareEntryRecovery, rebaseChange, recoverySettings } from "./blocked-sync";
+import { BlockedSyncDetails, entryRecoveryChange, prepareEntryRecovery, queuedTitle, rebaseChange, recoverySettings, summarizeQueued } from "./blocked-sync";
 import { useLedgerSession } from "./use-ledger-session";
 
 type DesktopUpdateState = {
@@ -351,16 +351,33 @@ function App() {
     </>}
     {fallback && <span>本机使用兼容存储，多窗口同步保护有限。</span>}
   </div>;
+  const waitingCount = pendingCount - 1;
+  const waitingLimit = 200;
   const queuePanel = showBlocked && pendingCount > 0 && !blockedEditor && (
-    <Modal title={blocked ? "处理未同步的修改" : "等待同步的修改"} onClose={() => setShowBlocked(false)}>
-      <BlockedSyncDetails key={queueHead.id} item={queueHead} state={serverSnapshot} waiting={pendingCount - 1}
+    <Modal title={blocked ? "处理未同步的修改" : "等待同步的修改"}
+      description={blocked
+        ? `有 1 项修改未能同步${waitingCount > 0 ? `，后续 ${waitingCount} 项在等待` : ""}`
+        : `共 ${pendingCount} 项，按顺序逐条同步`}
+      className="sync-queue-dialog" onClose={() => setShowBlocked(false)}>
+      <BlockedSyncDetails key={queueHead.id} item={queueHead} state={serverSnapshot} waiting={waitingCount}
         onRetry={() => act({ kind: "retry", target: queueHead })}
         onEdit={blocked ? () => openBlockedEditor(blocked) : undefined}
         onRebase={blocked ? () => rebaseBlocked(blocked) : undefined}
         onOpenSettings={blocked ? () => openLatestSettings(blocked) : undefined}
         onDiscard={confirm => act({ kind: "discard", target: queueHead, confirm })} />
-      {!blocked && pendingCount > 1 && <ol>{queueView.items.slice(1).map(item =>
-        <li key={item.id}>{describeBlocked(item, null).title}</li>)}</ol>}
+      {!blocked && waitingCount > 0 && <section className="sync-queue-waiting">
+        <p id="sync-queue-waiting-title">之后的 {waitingCount} 项</p>
+        <ol role="list" aria-labelledby="sync-queue-waiting-title" tabIndex={0}>
+          {queueView.items.slice(1, waitingLimit + 1).map(item => {
+            const summary = summarizeQueued(item, serverSnapshot);
+            return <li key={item.id}>
+              <span>{queuedTitle(item)}</span>
+              {summary && <span className="sync-queue-summary">{summary}</span>}
+            </li>;
+          })}
+        </ol>
+        {waitingCount > waitingLimit && <p>还有 {waitingCount - waitingLimit} 项未显示</p>}
+      </section>}
     </Modal>
   );
   if (!checked && !pendingCount)
